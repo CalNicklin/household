@@ -150,8 +150,7 @@ The building agent can pick up any open line, make it true, prove it, and ship i
 - [ ] QA-1 **(gate)** Every line in this doc is a Linear issue with the same ID in its title, in a project with a `verification` label. An issue is Done only when its evidence is attached.
 - [ ] QA-2 Issues carry blocked-by links matching the **(gate)** lines, so an agent asking for "unblocked and unassigned" always gets a valid next task.
 - [ ] QA-3 Each screen on the design canvas has a matching frame in [Paper](https://paper.design) built from a shared set of design tokens. The building agent reads it through Paper's MCP server to get real code, rather than copying a screenshot.
-- [ ] QA-4 The repo has [Entire](https://docs.entire.io/guides/checkpoints/capture-checkpoints.md) switched on, so every commit an agent makes links to the session that produced it (prompts, transcript, tool activity). A commit without that link fails CI.
-- [ ] QA-5 One pull request per Linear issue. The branch is named after the issue ID, the PR links the issue and the checkpoint, and merging closes the issue.
+- [ ] QA-5 One pull request per Linear issue. The branch is named after the issue ID, the PR links the issue, and merging closes the issue.
 - [ ] QA-6 There is a set of at least 20 real days (what the planner was given, what it produced, what we accepted or dismissed). Any change to a prompt or tool is scored against it in CI.
 - [ ] QA-7 Every reminder rule (PRO-1 to PRO-10) has a plain test. No rule is checked only by the AI eval.
 - [ ] QA-8 A job's trace (events, tool calls, tokens, cost, time taken) can be seen in one place. Monthly AI spend is shown on a page.
