@@ -1,6 +1,6 @@
 # Household
 
-A coordinator for one family's life admin. It owns the remembering so neither parent has to: it reads the shared calendar, a brain-dump backlog, the weather, daylight, parcels and a few household rules, and composes a morning screen for the kitchen iPad plus a handful of well-timed messages. On a hard day it makes the day smaller. It can only suggest; it never moves, deletes or spends.
+A coordinator for one family's life admin. It owns the remembering so neither parent has to: it reads the shared calendar, a brain-dump backlog, the weather, daylight, parcels and a few household rules, and composes a morning screen for the kitchen iPad plus a handful of well-timed messages. On a hard day it makes the day smaller. It can only suggest; it never moves, deletes or spends. The one thing it writes to a calendar is a routine session you asked it to schedule, on your own calendar (RTN-4, PRV-1).
 
 The product is the morning glance and the "what now?" answer. Everything else is an input to that.
 
