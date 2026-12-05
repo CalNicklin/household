@@ -4,6 +4,7 @@ import { gatherFacts, type PickCandidate } from "../planner/gather.ts";
 import { pencilledItems, pencilValue, pencilWindow } from "../planner/pencil.ts";
 import { deadlineOf } from "../rules/deadline.ts";
 import { allowedGaps, partOfDay } from "../rules/fit.ts";
+import type { ChatTurn } from "../rules/history.ts";
 import { localDate } from "../time.ts";
 import { cachedInstructions, costMicros, languageModel, type TokenUsage } from "./model.ts";
 import { chosenGap, gapReason, noGapSay, pencilPrompt } from "./pencil-gap.ts";
@@ -61,7 +62,7 @@ export class HouseAgent {
   }
 
   /** A message in words: the model decides which tools to call and words the reply. */
-  async respond(input: { text: string; personName: string; channel: string; about: { ref: string; title: string } | null; memory: string[]; photo?: HeldPhoto | null; waiting?: string | null; when: string }): Promise<AgentResult> {
+  async respond(input: { text: string; personName: string; channel: string; about: { ref: string; title: string } | null; memory: string[]; photo?: HeldPhoto | null; waiting?: string | null; when: string; earlier?: readonly ChatTurn[] }): Promise<AgentResult> {
     const photo = input.photo ?? null;
     const prompt = [
       `Person: ${input.personName}`,
@@ -77,8 +78,10 @@ export class HouseAgent {
       .filter((l) => l !== null)
       .join("\n");
     // RTN-1: a photo goes to the model with the words, and nowhere else (RTN-2).
-    const message =
-      photo === null ? prompt : [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }, { type: "image" as const, image: photo.bytes, mimeType: photo.mediaType }] }];
+    const now = photo === null ? { role: "user" as const, content: prompt } : { role: "user" as const, content: [{ type: "text" as const, text: prompt }, { type: "image" as const, image: photo.bytes, mimeType: photo.mediaType }] };
+    // MOM-10: today's chat comes first, as a chat's turns, so a short reply answers the house's last question.
+    const earlier = (input.earlier ?? []).map((t) => (t.role === "user" ? { role: "user" as const, content: t.text } : { role: "assistant" as const, content: t.text }));
+    const message = [...earlier, now];
     // limit: agentMaxSteps
     const result = await this.#agent.generate(message, { maxSteps: Limits.agentMaxSteps.value });
     const usage = tokensOf(result.usage);

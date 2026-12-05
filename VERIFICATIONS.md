@@ -56,6 +56,7 @@ On a hard day the app makes the day smaller instead of moving things around, and
 - [ ] MOM-7 Tap any item and you can talk about it straight away. "Move this to tomorrow" works without saying what "this" is.
 - [ ] MOM-8 Talking to the app works the same as typing. Nothing is only available one way.
 - [ ] MOM-9 The app never replies with more than three sentences unless you ask for more.
+- [ ] MOM-10 The app's chat works like a normal chatbot: before it answers, the house reads everything you and it have said in the app today, so a short reply such as "Bike" answers the question it just asked. The chat shows all of today's messages, scrolling, not only the last few. A new conversation starts at midnight.
 
 ## Routines
 
