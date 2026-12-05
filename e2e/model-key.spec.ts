@@ -19,6 +19,8 @@ test("[PLT-12] replace the house's AI key from Settings on a phone: a refused ke
   await field.fill(Practice.modelKeys.refused);
   await section.getByRole("button", { name: "Try and save" }).click();
   await expect(section.getByText("The AI provider refused that key, so nothing changed. Check you copied all of it.")).toBeVisible();
+  // What the provider said, so a key that won't work can be told apart from a slip; never the key itself.
+  await expect(section.getByText("The AI provider said: 401: invalid x-api-key")).toBeVisible();
   await expect(section.getByText("Using the key set on the server.")).toBeVisible();
   await section.scrollIntoViewIfNeeded();
   await evidence(page, "PLT-12-refused", { fullPage: false });

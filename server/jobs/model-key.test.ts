@@ -45,19 +45,19 @@ describe("PLT-12: an adult replaces the house's AI key from Settings, with no se
   test("[PLT-12] a key the provider refuses is not kept: nothing changes", async () => {
     const { status, body } = await setKey("tom", Practice.modelKeys.refused);
     expect(status).toBe(200);
-    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "refused" });
+    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "refused", said: "401: invalid x-api-key" });
     expect(await h.rt.system("t").household.modelKeyStatus()).toBeNull();
   });
 
   test("[PLT-12] a key the provider knows but won't serve (no credit) is not kept, and is told apart from a refused one", async () => {
     const { body } = await setKey("priya", Practice.modelKeys.noCredit);
-    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "rejected" });
+    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "rejected", said: "400: Your credit balance is too low to access the API." });
     expect(await h.rt.system("t").household.modelKeyStatus()).toBeNull();
   });
 
   test("[PLT-12] a key the provider takes is kept sealed, never shown again: only its last four, when and by whom", async () => {
     const { body } = await setKey("tom", Practice.modelKeys.good);
-    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "ok" });
+    expect(zSetModelKeyOutput.parse(body.result?.data)).toEqual({ result: "ok", said: null });
     const view = await settings("priya");
     expect(view.modelKey).toMatchObject({ source: ModelKeySource.settings, last4: Practice.modelKeys.good.slice(-4), changedBy: "Tom", canChange: true });
     expect(JSON.stringify(view)).not.toContain(Practice.modelKeys.good);

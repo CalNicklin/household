@@ -78,7 +78,9 @@ export const zHouseholdSettingsPatch = z.object({ retainMessages: z.boolean() })
 export const zModelKeyInput = z.object({ key: z.string().trim().min(8).max(Limits.modelKeyChars.value) });
 /** PLT-12: what the household domain keeps: the key sealed with the server's storage key, and its last four characters. */
 export const zStoreModelKeyInput = z.object({ sealed: z.string().min(1), last4: z.string().length(4) });
-export const zSetModelKeyOutput = z.object({ result: zModelKeyCheck });
+/** `said`: for a key that didn't work, what the provider answered (status, error type, its words; never the key). */
+export const zSetModelKeyOutput = z.object({ result: zModelKeyCheck, said: z.string().nullable() });
+export type SetModelKeyOutput = z.infer<typeof zSetModelKeyOutput>;
 export const zRuleCreateInput = z.object({ spec: zRuleSpec });
 export const zRuleUpdateInput = z.object({ id: z.string(), spec: zRuleSpec });
 export const zSitterBookingInput = z.object({ sitter: z.string(), date: z.iso.date() });

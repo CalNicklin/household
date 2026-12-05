@@ -27,7 +27,7 @@ describe("offline views are per person (HOU-165)", () => {
   });
 
   test("(HOU-165) every no-store view is a real view, and a batch holding one is no-store", () => {
-    const names = Object.keys(viewsRouter(h.rt, { planToday: async () => undefined, checkModelKey: async () => ModelKeyCheck.ok }));
+    const names = Object.keys(viewsRouter(h.rt, { planToday: async () => undefined, checkModelKey: async () => ({ result: ModelKeyCheck.ok, said: null }) }));
     for (const v of NO_STORE_VIEWS) expect(names).toContain(v);
     expect(noStore("/api/trpc/screen,conversation")).toBe(true);
     expect(noStore("/api/trpc/screen")).toBe(false);

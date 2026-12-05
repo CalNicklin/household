@@ -1,4 +1,4 @@
-import type { ModelKeyCheck } from "@household/contracts";
+import type { SetModelKeyOutput } from "@household/contracts";
 import { openText } from "../db/seal.ts";
 import { tryModelKey } from "../agent/model.ts";
 import type { Runtime } from "../runtime.ts";
@@ -21,6 +21,6 @@ export async function modelKeyOf(rt: Runtime): Promise<string | null> {
 }
 
 /** PLT-12: what the provider says to a new key, before the house keeps it. */
-export function checkModelKey(rt: Runtime, key: string): Promise<ModelKeyCheck> {
+export function checkModelKey(rt: Runtime, key: string): Promise<SetModelKeyOutput> {
   return tryModelKey(rt.env, key);
 }
