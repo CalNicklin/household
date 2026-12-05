@@ -8,6 +8,7 @@ import { acceptTimer } from "../coordinator/accept.ts";
 import { NoShoppingHelper } from "../integrations/shopping-helper.ts";
 import type { HttpEnv } from "../adapters/registry.ts";
 import type { Runtime } from "../runtime.ts";
+import { forgetKeyTries } from "../views/key-tries.ts";
 
 /** QA-9 / FB-5: practice-household controls for previews and e2e. Never mounted for the real house. */
 export function practiceRoutes(rt: Runtime) {
@@ -51,6 +52,7 @@ export function practiceRoutes(rt: Runtime) {
       // HOU-170: with `weatherDown`, the house plans its day through a weather outage.
       if (ports.weather instanceof PracticeWeather) ports.weather.down = body.weatherDown;
       if (ports.memory instanceof InMemoryEpisodicMemory) ports.memory.banks.clear();
+      forgetKeyTries(rt);
       ports.shopping = helper;
       await truncateAndSeed(rt.dbs, new Date(body.at), { empty: body.empty });
       if (body.empty) {

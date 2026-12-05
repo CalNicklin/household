@@ -569,6 +569,8 @@ export const zModelProvider = z.enum(ModelProvider);
 export const ModelKeySource = {
   settings: "settings",
   server: "server",
+  /** One was set in the app but no longer opens (the server's storage key changed): the server's is in use. */
+  unreadable: "unreadable",
 } as const;
 export type ModelKeySource = ValueOf<typeof ModelKeySource>;
 export const zModelKeySource = z.enum(ModelKeySource);
@@ -577,7 +579,7 @@ export const zModelKeySource = z.enum(ModelKeySource);
 export const ModelKeyCheck = {
   ok: "ok",
   refused: "refused",
-  /** The provider knows the key but won't take a request with it (no credit left, say). */
+  /** The provider knows the key but won't serve it: no credit or quota left. */
   rejected: "rejected",
   unreachable: "unreachable",
 } as const;

@@ -87,7 +87,7 @@ function HealthEntry() {
 const KEY_ANSWER: Record<ModelKeyCheck, { tone: "suggestion" | "alert"; text: string }> = {
   [ModelKeyCheck.ok]: { tone: "suggestion", text: "Saved. The house uses it from the next message." },
   [ModelKeyCheck.refused]: { tone: "alert", text: "The AI provider refused that key, so nothing changed. Check you copied all of it." },
-  [ModelKeyCheck.rejected]: { tone: "alert", text: "The AI provider knows that key but wouldn't answer with it, so nothing changed. Check the account has credit." },
+  [ModelKeyCheck.rejected]: { tone: "alert", text: "The AI provider says that account has no credit left, so nothing changed. Add some, then try again." },
   [ModelKeyCheck.unreachable]: { tone: "alert", text: "Couldn't reach the AI provider to try that key, so nothing changed. Try again in a minute." },
 };
 
@@ -101,10 +101,14 @@ const KEY_FROM: Record<ModelProvider, string> = {
 const keyFailure = (error: { data?: { code: string } | null | undefined } | null) =>
   error === null ? null : error.data?.code === "TOO_MANY_REQUESTS" ? "That's a lot of keys tried in the last hour. Wait a while, then try again." : "Couldn't save that, so nothing changed. Try again.";
 
-const keyLine = (key: ModelKeyView) =>
-  key.source === ModelKeySource.server
-    ? "Using the key set on the server."
-    : `Using the key ending ${key.last4 ?? "????"}${key.changedBy === null ? "" : `, put in by ${key.changedBy}`}${key.changedAt === null ? "" : ` on ${new Date(key.changedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`}.`;
+const keyWho = (key: ModelKeyView) =>
+  `${key.changedBy === null ? "" : `, put in by ${key.changedBy}`}${key.changedAt === null ? "" : ` on ${new Date(key.changedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`}`;
+
+const keyLine = (key: ModelKeyView) => {
+  if (key.source === ModelKeySource.server) return "Using the key set on the server.";
+  if (key.source === ModelKeySource.unreadable) return `The key ending ${key.last4 ?? "????"}${keyWho(key)}, can't be read any more, so the server's key is in use. Put it in again.`;
+  return `Using the key ending ${key.last4 ?? "????"}${keyWho(key)}.`;
+};
 
 /** PLT-12: replace the house's AI provider key from here, with no server access. It is never shown again. */
 function ModelKey({ modelKey }: { modelKey: ModelKeyView }) {

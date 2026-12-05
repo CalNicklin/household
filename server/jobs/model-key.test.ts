@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { HttpEnv } from "../adapters/registry.ts";
 import { openText, sealText } from "../db/seal.ts";
 import { localDate } from "../time.ts";
+import { forgetKeyTries } from "../views/key-tries.ts";
 import { planDay } from "./plan-day.ts";
 import type { TestHousehold } from "../testing/household.ts";
 import { householdWithApp, loginCookie } from "../testing/http.ts";
@@ -98,7 +99,10 @@ describe("PLT-12: an adult replaces the house's AI key from Settings, with no se
   test("[PLT-12] a stored key that no longer opens (the storage key changed) is never shown: the server's key is used and the house still answers", async () => {
     await h.rt.as({ kind: ActorKind.person, person: "tom" }).household.storeModelKey({ sealed: sealText("ab".repeat(32), Practice.modelKeys.good), last4: "good" });
     expect(await replyTo(await h.sayAndWait("we're out of rice", { person: "tom" }))).not.toMatch(/refused the house's key|didn't go through/);
+    // Settings says so, so an adult knows to put it in again.
+    expect((await settings("priya")).modelKey).toMatchObject({ source: ModelKeySource.unreadable, last4: "good" });
     await setKey("tom", Practice.modelKeys.good);
+    expect((await settings("priya")).modelKey.source).toBe(ModelKeySource.settings);
   });
 
   test("[PLT-12][PRV-1] only an adult can change it: not a child, not the system, not a job", async () => {
@@ -111,18 +115,14 @@ describe("PLT-12: an adult replaces the house's AI key from Settings, with no se
     expect(res.status).toBe(401);
   });
 
-  test("[PLT-12] each person can try a few keys an hour, then is told to wait, and nothing changes", async () => {
+  test("[PLT-12] each person can try exactly a few keys an hour, then is told to wait, and nothing changes", async () => {
+    forgetKeyTries(h.rt);
     const before = await h.rt.system("t").household.modelKeyStatus();
-    let tries = 0;
-    let status = 200;
-    while (status === 200 && tries <= Limits.modelKeyChecksPerHour.value) {
-      ({ status } = await setKey("priya", Practice.modelKeys.refused));
-      tries++;
-    }
-    expect(status).toBe(429);
-    expect(tries).toBeLessThanOrEqual(Limits.modelKeyChecksPerHour.value + 1);
+    const statuses: number[] = [];
+    for (let i = 0; i <= Limits.modelKeyChecksPerHour.value; i++) statuses.push((await setKey("priya", Practice.modelKeys.refused)).status);
+    expect(statuses).toEqual([...Array.from({ length: Limits.modelKeyChecksPerHour.value }, () => 200), 429]);
     expect(await h.rt.system("t").household.modelKeyStatus()).toEqual(before);
-    // Someone else in the house still can.
+    // Someone else in the house still can; the window itself is tested in server/rules/tries.test.ts.
     expect((await setKey("tom", Practice.modelKeys.good)).status).toBe(200);
   });
 

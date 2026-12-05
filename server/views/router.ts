@@ -1,6 +1,5 @@
 import {
   ActorKind,
-  Limits,
   ModelKeyCheck,
   ModelKeySource,
   type ModelKeyView,
@@ -35,11 +34,12 @@ import {
   zWellbeingIdeaInput,
 } from "@household/contracts";
 import { TRPCError } from "@trpc/server";
-import { sealText } from "../db/seal.ts";
+import { openText, sealText } from "../db/seal.ts";
 import type { Runtime } from "../runtime.ts";
 import { localDate } from "../time.ts";
 import { personProcedure, router } from "../trpc.ts";
 import { backlogScreen } from "./backlog.ts";
+import { mayTryKey } from "./key-tries.ts";
 import { learnedSentences } from "./learned.ts";
 import { runView, traceView } from "./runs.ts";
 import { conversationView } from "./conversation.ts";
@@ -55,6 +55,18 @@ export type ViewHooks = {
 };
 
 /** PLT-12: the house's AI key as Settings shows it: where it comes from, its last four, who changed it. */
+/** PLT-12: whether the key set in the app still opens with the server's storage key (the jobs fall back if not). */
+async function opens(rt: Runtime): Promise<boolean> {
+  const sealed = await rt.system("views").household.sealedModelKey();
+  if (sealed === null) return false;
+  try {
+    openText(rt.env.STORAGE_KEY, sealed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> {
   const api = rt.system("views");
   const people = await api.household.people();
@@ -62,7 +74,7 @@ async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> 
   const canChange = people.find((p) => p.id === person)?.role === PersonRole.adult;
   const provider = rt.env.MODEL_PROVIDER;
   if (status === null) return { source: ModelKeySource.server, provider, last4: null, changedAt: null, changedBy: null, canChange };
-  return { source: ModelKeySource.settings, provider, last4: status.last4, changedAt: status.changedAt, changedBy: people.find((p) => p.id === status.changedBy)?.name ?? null, canChange };
+  return { source: (await opens(rt)) ? ModelKeySource.settings : ModelKeySource.unreadable, provider, last4: status.last4, changedAt: status.changedAt, changedBy: people.find((p) => p.id === status.changedBy)?.name ?? null, canChange };
 }
 
 /**
@@ -71,17 +83,6 @@ async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> 
  */
 export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
   const me = (person: string) => rt.as({ kind: ActorKind.person, person });
-  // PLT-12: each try of a new AI key is a real provider call, so each person gets a few an hour.
-  const keyTries = new Map<string, number[]>();
-  const mayTryKey = (person: string): boolean => {
-    const now = rt.ports.clock.now().getTime();
-    const recent = (keyTries.get(person) ?? []).filter((t) => now - t < 3_600_000);
-    // limit: modelKeyChecksPerHour
-    const allowed = recent.length < Limits.modelKeyChecksPerHour.value;
-    if (allowed) recent.push(now);
-    keyTries.set(person, recent);
-    return allowed;
-  };
   return router({
     me: personProcedure.output(zMe).query(async ({ ctx }) => {
       const people = await rt.system("views").household.people();
@@ -110,7 +111,7 @@ export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
       .mutation(async ({ ctx, input }) => {
         const people = await rt.system("views").household.people();
         if (people.find((p) => p.id === ctx.actor.person)?.role !== PersonRole.adult) throw new TRPCError({ code: "FORBIDDEN", message: "PLT-12: only an adult can change the house's AI key" });
-        if (!mayTryKey(ctx.actor.person)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLT-12: too many keys tried in the last hour" });
+        if (!mayTryKey(rt, ctx.actor.person)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLT-12: too many keys tried in the last hour" });
         const result = await hooks.checkModelKey(input.key);
         if (result === ModelKeyCheck.ok) await me(ctx.actor.person).household.storeModelKey({ sealed: sealText(rt.env.STORAGE_KEY, input.key), last4: input.key.slice(-4) });
         return { result };
