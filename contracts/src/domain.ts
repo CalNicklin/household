@@ -62,6 +62,10 @@ export const zPersonSettings = z.object({
 });
 export type PersonSettings = z.infer<typeof zPersonSettings>;
 
+/** PLT-12: when the AI provider key set in the app was last changed, and by whom (a person's id). */
+export const zModelKeyStatus = z.object({ last4: z.string(), changedAt: zIsoDateTime, changedBy: z.string() });
+export type ModelKeyStatus = z.infer<typeof zModelKeyStatus>;
+
 export const zHouseholdSettings = z.object({
   household: z.string(),
   name: z.string(),

@@ -14,6 +14,18 @@ export const settings = pgTable("settings", {
   healthOwner: text("health_owner"),
 });
 
+/**
+ * PLT-12: the AI provider key an adult set in the app, sealed with the server's storage key (never in
+ * plain text here), with its last four characters and who changed it last. One row for the house.
+ */
+export const modelKeys = pgTable("model_keys", {
+  household: text("household").primaryKey(),
+  sealed: text("sealed").notNull(),
+  last4: text("last4").notNull(),
+  changedBy: text("changed_by").references(() => people.id, { onDelete: "set null" }),
+  changedAt: at("changed_at").notNull(),
+});
+
 /** PRV-4: a child row holds a first name and nursery days, nothing else. */
 export const people = pgTable("people", {
   id: text("id").primaryKey(),
@@ -127,6 +139,10 @@ export const peopleRelations = relations(people, ({ many, one }) => ({
   sitterBookings: many(sitterBookings),
   coveredNurseryEvents: many(nurseryEvents),
   wellbeingIdeas: many(wellbeingIdeas),
+  modelKeys: many(modelKeys),
+}));
+export const modelKeysRelations = relations(modelKeys, ({ one }) => ({
+  changedBy: one(people, { fields: [modelKeys.changedBy], references: [people.id] }),
 }));
 export const identitiesRelations = relations(identities, ({ one }) => ({
   person: one(people, { fields: [identities.personId], references: [people.id] }),

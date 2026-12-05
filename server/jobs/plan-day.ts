@@ -1,6 +1,7 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
 import { Channel, type LocalDate, type Plan } from "@household/contracts";
 import { HouseAgent } from "../agent/agent.ts";
+import { isKeyRefused } from "../agent/model.ts";
 import { jobScope } from "../agent/scope.ts";
 import { compose, shoppingForPlan } from "../planner/compose.ts";
 import { gatherFacts, houseFill, otherAdultOf, pickCandidates, remindersFor, screenNotes } from "../planner/gather.ts";
@@ -8,6 +9,7 @@ import { plannerBuildId } from "../build.ts";
 import { allRules } from "../rules/nudges.ts";
 import { dayPartOf } from "../agent/respond.ts";
 import { localDate, localHour } from "../time.ts";
+import { modelKeyOf } from "./model-key.ts";
 import { jobRuntime } from "./context.ts";
 import { planningSignals } from "./signals.ts";
 
@@ -33,8 +35,17 @@ async function planDayImpl(date: LocalDate, trigger: string, parentJob: string |
   );
   const choice = await DBOS.runStep(
     async () => {
-      const agent = new HouseAgent(jobScope(rt, parentJob ?? DBOS.workflowID ?? "plan", `plan:${date}`, null, Channel.timer));
-      return agent.chooseBacklog(gathered.candidates);
+      const none = { pick: null, inputTokens: 0, outputTokens: 0, costMicros: 0 };
+      if (gathered.candidates.length === 0) return none;
+      const agent = new HouseAgent(jobScope(rt, parentJob ?? DBOS.workflowID ?? "plan", `plan:${date}`, null, Channel.timer), await modelKeyOf(rt));
+      try {
+        return await agent.chooseBacklog(gathered.candidates);
+      } catch (error) {
+        // PLT-12: with the house's key refused, the plan still goes out from the rules, with no backlog job.
+        if (!isKeyRefused(error)) throw error;
+        console.warn(JSON.stringify({ event: "plan-model-key-refused", date }));
+        return none;
+      }
     },
     { name: "choose-backlog" },
   );

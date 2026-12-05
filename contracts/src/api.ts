@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
 import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
+import { LongTool, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
+import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zNotifyInput } from "./message.ts";
 
 export const zIdInput = z.object({ id: z.string() });
@@ -71,6 +72,13 @@ export const zLoginInput = z.object({ username: z.string(), password: z.string()
 export const zSetModeRequest = z.object({ mode: zModeKind, startsAt: z.iso.datetime({ offset: true }).optional(), endsAt: z.iso.datetime({ offset: true }) });
 export const zPersonSettingsPatch = zPersonSettings.omit({ person: true }).partial();
 export const zHouseholdSettingsPatch = z.object({ retainMessages: z.boolean() }).partial();
+
+/** PLT-12: a new AI provider key, pasted in Settings. It goes no further than the views layer in plain text. */
+// limit: modelKeyChars
+export const zModelKeyInput = z.object({ key: z.string().trim().min(8).max(Limits.modelKeyChars.value) });
+/** PLT-12: what the household domain keeps: the key sealed with the server's storage key, and its last four characters. */
+export const zStoreModelKeyInput = z.object({ sealed: z.string().min(1), last4: z.string().length(4) });
+export const zSetModelKeyOutput = z.object({ result: zModelKeyCheck });
 export const zRuleCreateInput = z.object({ spec: zRuleSpec });
 export const zRuleUpdateInput = z.object({ id: z.string(), spec: zRuleSpec });
 export const zSitterBookingInput = z.object({ sitter: z.string(), date: z.iso.date() });

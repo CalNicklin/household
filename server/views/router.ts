@@ -1,5 +1,9 @@
 import {
   ActorKind,
+  ModelKeyCheck,
+  ModelKeySource,
+  type ModelKeyView,
+  PersonRole,
   zBacklogScreen,
   zBacklogSetTagsInput,
   zConversationView,
@@ -15,11 +19,13 @@ import {
   zListsView,
   zListUpdateInput,
   zMe,
+  zModelKeyInput,
   zPersonSettingsPatch,
   zRunLogView,
   zRunView,
   zScreenInput,
   zScreenView,
+  zSetModelKeyOutput,
   zSettingsView,
   zShopView,
   zSpendView,
@@ -28,10 +34,12 @@ import {
   zWellbeingIdeaInput,
 } from "@household/contracts";
 import { TRPCError } from "@trpc/server";
+import { openText, sealText } from "../db/seal.ts";
 import type { Runtime } from "../runtime.ts";
 import { localDate } from "../time.ts";
 import { personProcedure, router } from "../trpc.ts";
 import { backlogScreen } from "./backlog.ts";
+import { mayTryKey } from "./key-tries.ts";
 import { learnedSentences } from "./learned.ts";
 import { runView, traceView } from "./runs.ts";
 import { conversationView } from "./conversation.ts";
@@ -42,7 +50,32 @@ import { weekView } from "./week.ts";
 export type ViewHooks = {
   /** HOU-149: start today's plan through the coordinator, at most once an hour. */
   planToday: (build: string | null) => Promise<unknown>;
+  /** PLT-12: try a new AI provider key with the provider before the house keeps it. */
+  checkModelKey: (key: string) => Promise<ModelKeyCheck>;
 };
+
+/** PLT-12: the house's AI key as Settings shows it: where it comes from, its last four, who changed it. */
+/** PLT-12: whether the key set in the app still opens with the server's storage key (the jobs fall back if not). */
+async function opens(rt: Runtime): Promise<boolean> {
+  const sealed = await rt.system("views").household.sealedModelKey();
+  if (sealed === null) return false;
+  try {
+    openText(rt.env.STORAGE_KEY, sealed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> {
+  const api = rt.system("views");
+  const people = await api.household.people();
+  const status = await api.household.modelKeyStatus();
+  const canChange = people.find((p) => p.id === person)?.role === PersonRole.adult;
+  const provider = rt.env.MODEL_PROVIDER;
+  if (status === null) return { source: ModelKeySource.server, provider, last4: null, changedAt: null, changedBy: null, canChange };
+  return { source: (await opens(rt)) ? ModelKeySource.settings : ModelKeySource.unreadable, provider, last4: status.last4, changedAt: status.changedAt, changedBy: people.find((p) => p.id === status.changedBy)?.name ?? null, canChange };
+}
 
 /**
  * The query layer the app reads and the few direct edits a person makes to their own things
@@ -67,6 +100,22 @@ export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
     }),
     /** CAP-6: the shared lists. Every change publishes `lists`, so every open screen refetches this. */
     lists: personProcedure.output(zListsView).query(async () => rt.system("views").lists.list()),
+    /**
+     * PLT-12: an adult replaces the house's AI provider key. It is tried with the provider first; only a
+     * key the provider takes is kept, sealed with the server's storage key. The key itself is never
+     * logged, returned or stored in plain text.
+     */
+    setModelKey: personProcedure
+      .input(zModelKeyInput)
+      .output(zSetModelKeyOutput)
+      .mutation(async ({ ctx, input }) => {
+        const people = await rt.system("views").household.people();
+        if (people.find((p) => p.id === ctx.actor.person)?.role !== PersonRole.adult) throw new TRPCError({ code: "FORBIDDEN", message: "PLT-12: only an adult can change the house's AI key" });
+        if (!mayTryKey(rt, ctx.actor.person)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLT-12: too many keys tried in the last hour" });
+        const result = await hooks.checkModelKey(input.key);
+        if (result === ModelKeyCheck.ok) await me(ctx.actor.person).household.storeModelKey({ sealed: sealText(rt.env.STORAGE_KEY, input.key), last4: input.key.slice(-4) });
+        return { result };
+      }),
     settings: personProcedure.output(zSettingsView).query(async ({ ctx }) => {
       const api = rt.system("views");
       const today = localDate(rt.ports.clock.now(), rt.timeZone);
@@ -80,6 +129,7 @@ export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
         wellbeing: { enabled: mine.wellbeingEnabled, recent: mine.wellbeingEnabled ? await api.wellbeing.scores({ person: ctx.actor.person, from, to: today }) : [] },
         ideas: await api.household.wellbeingIdeas(),
         rules: await api.household.rules(),
+        modelKey: await modelKeyView(rt, ctx.actor.person),
       };
     }),
     conversation: personProcedure.output(zConversationView).query(async ({ ctx }) => conversationView(rt, ctx.actor.person)),

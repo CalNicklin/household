@@ -565,6 +565,27 @@ export const ModelProvider = {
 export type ModelProvider = ValueOf<typeof ModelProvider>;
 export const zModelProvider = z.enum(ModelProvider);
 
+/** PLT-12: which key the house uses for its AI provider: one set in the app, or the server's own. */
+export const ModelKeySource = {
+  settings: "settings",
+  server: "server",
+  /** One was set in the app but no longer opens (the server's storage key changed): the server's is in use. */
+  unreadable: "unreadable",
+} as const;
+export type ModelKeySource = ValueOf<typeof ModelKeySource>;
+export const zModelKeySource = z.enum(ModelKeySource);
+
+/** PLT-12: what the provider said when the house tried a new key. */
+export const ModelKeyCheck = {
+  ok: "ok",
+  refused: "refused",
+  /** The provider knows the key but won't serve it: no credit or quota left. */
+  rejected: "rejected",
+  unreachable: "unreachable",
+} as const;
+export type ModelKeyCheck = ValueOf<typeof ModelKeyCheck>;
+export const zModelKeyCheck = z.enum(ModelKeyCheck);
+
 /** CAP-6: how an item got onto a shared list. Only a person's own taps change or remove one (PRV-1). */
 export const ListItemSource = {
   /** Typed on the Lists screen. */

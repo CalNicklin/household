@@ -15,6 +15,13 @@
       "when": 1793573169885,
       "tag": "0001_set-ahead-modes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796482146596,
+      "tag": "0002_model-key",
+      "breakpoints": true
     }
   ]
 }

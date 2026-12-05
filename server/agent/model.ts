@@ -1,7 +1,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
-import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { ModelProvider } from "@household/contracts";
+import { APICallError, type LanguageModelV4 } from "@ai-sdk/provider";
+import { Limits, ModelKeyCheck, ModelProvider } from "@household/contracts";
 import type { Env } from "../env.ts";
 import { practiceModel } from "./practice-model.ts";
 
@@ -9,14 +9,59 @@ import { practiceModel } from "./practice-model.ts";
  * PLT-9 / CODE-12: the provider is a setting. Every model is an AI SDK model; this is the only
  * file that names a provider, and swapping one changes no application code.
  */
-export function languageModel(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">): LanguageModelV4 {
+export function languageModel(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string | null = null): LanguageModelV4 {
+  // PLT-12: a key set in the app wins over the server's own (read from the environment by the provider).
+  const key = apiKey === null ? {} : { apiKey };
   switch (env.MODEL_PROVIDER) {
     case ModelProvider.practice:
-      return practiceModel(env.MODEL_ID);
+      return practiceModel(env.MODEL_ID, apiKey);
     case ModelProvider.anthropic:
-      return createAnthropic()(env.MODEL_ID);
+      return createAnthropic(key)(env.MODEL_ID);
     case ModelProvider.openai:
-      return createOpenAI()(env.MODEL_ID);
+      return createOpenAI(key)(env.MODEL_ID);
+  }
+}
+
+/** PLT-12: the provider refused the key (401 or 403), however deep the agent framework wrapped the error. */
+function providerError(error: unknown): APICallError | null {
+  for (let e: unknown = error, depth = 0; e !== null && e !== undefined && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    if (APICallError.isInstance(e)) return e;
+  }
+  return null;
+}
+
+export function isKeyRefused(error: unknown): boolean {
+  const status = providerError(error)?.statusCode;
+  return status === 401 || status === 403;
+}
+
+/**
+ * The provider knows the key but won't serve it: no credit or quota left. Anthropic says so with a 400
+ * about the credit balance, OpenAI with a 429 `insufficient_quota`; a payment-required 402 means the same.
+ */
+function isOutOfCredit(error: unknown): boolean {
+  const e = providerError(error);
+  if (e === null) return false;
+  const said = `${e.message} ${e.responseBody ?? ""}`;
+  return e.statusCode === 402 || (e.statusCode === 400 && /credit balance/i.test(said)) || (e.statusCode === 429 && /insufficient_quota/.test(said));
+}
+
+/**
+ * PLT-12: try a key before the house keeps it: ask the configured model for a few tokens. A 401/403 is
+ * the provider refusing the key; no credit left is it refusing to serve one it knows; anything else that
+ * fails (network, outage, rate limit, the server's own model setting) means it couldn't be checked.
+ */
+export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string): Promise<ModelKeyCheck> {
+  try {
+    await languageModel(env, apiKey).doGenerate({
+      prompt: [{ role: "user", content: [{ type: "text", text: "Say ok." }] }],
+      // limit: modelKeyCheckTokens
+      maxOutputTokens: Limits.modelKeyCheckTokens.value,
+    });
+    return ModelKeyCheck.ok;
+  } catch (error) {
+    if (isKeyRefused(error)) return ModelKeyCheck.refused;
+    return isOutOfCredit(error) ? ModelKeyCheck.rejected : ModelKeyCheck.unreachable;
   }
 }
 

@@ -1,6 +1,7 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
 import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, type TimerKind } from "@household/contracts";
 import { type AgentResult, HouseAgent } from "../agent/agent.ts";
+import { isKeyRefused } from "../agent/model.ts";
 import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/scope.ts";
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
@@ -8,6 +9,7 @@ import type { HeldPhoto } from "../runtime.ts";
 import { routinesWords, waitingSince } from "../rules/routine.ts";
 import { localDate, longDate } from "../time.ts";
 import { jobRuntime } from "./context.ts";
+import { modelKeyOf } from "./model-key.ts";
 import { applyEffects, type ReplanFailure } from "./effects.ts";
 import { runTimer } from "./timers.ts";
 
@@ -21,6 +23,19 @@ type Meta = {
 };
 
 type AgentStep = AgentResult & { effects: Effects; toolCalls: ToolCall[] };
+
+/** PLT-12: what the house says when its AI provider refuses its key, instead of failing quietly. */
+const MODEL_KEY_REFUSED = "I can't think right now: the AI provider refused the house's key. An adult can put in a new one under Settings, then send this again.";
+
+/** PLT-12: the agent's answer, or, when the provider refuses the key, the house saying so. */
+async function orKeyRefused(call: () => Promise<AgentResult>): Promise<AgentResult> {
+  try {
+    return await call();
+  } catch (error) {
+    if (!isKeyRefused(error)) throw error;
+    return { reply: MODEL_KEY_REFUSED, inputTokens: 0, outputTokens: 0, costMicros: 0, intent: "model-key-refused" };
+  }
+}
 
 /** RTN-2: what the house says when a photo's bytes are gone before its job read them (a restart). */
 const PHOTO_LOST = "I couldn't read that photo. Please send it again.";
@@ -64,10 +79,11 @@ async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<s
 async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<AgentStep> {
   const rt = jobRuntime();
   const scope = jobScope(rt, jobId, messageId, meta.person, meta.channel);
-  const agent = new HouseAgent(scope);
+  const agent = new HouseAgent(scope, await modelKeyOf(rt));
   let result: AgentResult;
   if (meta.tap !== null) {
-    result = await agent.tap(meta.tap.ref, meta.tap.action, meta.tap.value);
+    const tap = meta.tap;
+    result = await orKeyRefused(() => agent.tap(tap.ref, tap.action, tap.value));
   } else {
     const m = await rt.system("job").jobs.message({ id: messageId });
     const text = m?.text ?? "";
@@ -84,7 +100,7 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
     const waiting = await waitingWords(meta, messageId, now);
-    result = await agent.respond({
+    result = await orKeyRefused(() => agent.respond({
       text: words,
       personName,
       channel: meta.channel,
@@ -93,7 +109,7 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
       photo,
       waiting,
       when: `${longDate(localDate(now, rt.timeZone))} ${now.toISOString().slice(11, 16)}Z`,
-    });
+    }));
     if (meta.person !== null && meta.channel !== Channel.email && words !== "") scope.effects.remember.push(`Said: "${words}"`);
   }
   // PRV-3: an email's words never leave the step; only the shop and date recorded by the tool remain.

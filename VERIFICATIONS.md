@@ -129,6 +129,7 @@ One coordinator, one queue, one agent, one database for the house. The morning s
 - [ ] PLT-9 Which AI provider we use is a setting. Changing it changes no application code.
 - [ ] PLT-10 Long tool calls (browsing the supermarket, research) run as child DBOS workflows that report back to the parent. The coordinator never waits on them, and a timer firing is a DBOS scheduled workflow, not a cron process.
 - [ ] PLT-11 The app reads from a query layer and listens for changes. It never calls the agent directly.
+- [ ] PLT-12 An adult can replace the house's AI provider key from Settings in the app, with no server access. The house tries a new key with the provider first and refuses one that doesn't work. It keeps the key encrypted, never shows it again (only its last four characters, and when and by whom it was changed), and uses it from the next message without a restart. When the provider refuses the key, the house's reply says so and points to Settings instead of failing quietly.
 
 ## Privacy and safety
 

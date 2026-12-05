@@ -9,6 +9,12 @@ const PRACTICE = "practice";
 export const Practice = {
   /** The app login every practice person shares. */
   login: PRACTICE,
+  /**
+   * PLT-12: AI provider keys the practice model treats as a provider would: one it takes, one it refuses,
+   * one it knows but won't serve (no credit), and one it takes when tried but refuses once in use (revoked
+   * after it was saved).
+   */
+  modelKeys: { good: `${PRACTICE}-model-key-good`, refused: `${PRACTICE}-model-key-refused`, noCredit: `${PRACTICE}-model-key-no-credit`, revoked: `${PRACTICE}-model-key-revoked` },
   /** Practice-mode defaults for the settings in server/env.ts's MUST_BE_SET_FOR_REAL. */
   settings: {
     SESSION_SECRET: `${PRACTICE}-only-session-secret-change-me`,
