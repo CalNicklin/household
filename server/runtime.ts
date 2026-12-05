@@ -52,7 +52,7 @@ function buildAppRouter(dbs: Dbs, timeZone: string, healthOwner: string | null) 
   return router({
     household: householdRouter(dbs.household),
     calendar: calendarRouter(dbs.calendar, timeZone),
-    backlog: backlogRouter(dbs.backlog),
+    backlog: backlogRouter(dbs.backlog, timeZone),
     plans: plansRouter(dbs.plans),
     parcels: parcelsRouter(dbs.parcels),
     learning: learningRouter(dbs.learning),

@@ -145,8 +145,13 @@ async function placeRoutines(): Promise<void> {
   await DBOS.runStep(
     async () => {
       const api = rt.system("routines");
-      const routines = await api.backlog.activeRoutines();
-      if (routines.length > 0) await placeWeek(rt, routines, rt.ports.clock.now(), false, (input) => api.backlog.placeSessions(input));
+      // A placing that fails never stops the day's plan (HOU-149): it is logged, and the next morning tries again.
+      try {
+        const routines = await api.backlog.activeRoutines();
+        if (routines.length > 0) await placeWeek(rt, routines, rt.ports.clock.now(), false, (input) => api.backlog.placeSessions(input));
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));
+      }
     },
     { name: "place-routines" },
   );

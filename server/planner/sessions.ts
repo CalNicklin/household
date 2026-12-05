@@ -56,9 +56,13 @@ async function placeOnce(rt: Runtime, routines: readonly Routine[], now: Date, t
     toldInChat,
   });
   if (written.clashed) return null;
-  // What was stored, not what was worked out: a routine another placing got to first isn't in it.
+  // What was stored, not what was worked out. A routine another placing got to first (the morning timer,
+  // just after a save) has its sessions read back, so the reply still says when.
+  const missed = todo.some((r) => !written.sessions.some((x) => x.routine === r.id));
+  const stored = missed ? await api.backlog.routineSessions({ from: week, to: week }) : [];
   return todo.flatMap((routine) => {
-    const mine = written.sessions.filter((x) => x.routine === routine.id);
+    const fresh = written.sessions.filter((x) => x.routine === routine.id);
+    const mine = fresh.length > 0 ? fresh : stored.filter((x) => x.routine === routine.id);
     if (mine.length === 0) return [];
     const placed = mine.flatMap((x) => (x.status === RoutineSessionStatus.placed && x.startsAt !== null && x.endsAt !== null ? [{ date: localDate(new Date(x.startsAt), rt.timeZone), startsAt: x.startsAt, endsAt: x.endsAt }] : []));
     return [{ routine, placed, missing: mine.length - placed.length }];

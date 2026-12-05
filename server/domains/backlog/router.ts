@@ -39,7 +39,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL, sql } 
 import { z } from "zod";
 import type { DomainDb } from "../../db/index.ts";
 import { iso } from "../../db/map.ts";
-import { weekdayOf } from "../../time.ts";
+import { addLocalDays, startOfLocalDay, weekdayOf } from "../../time.ts";
 import { actingPerson, type Actor, actorProcedure, forbid, logDeleted, personProcedure, readProcedure, router, systemProcedure } from "../../trpc.ts";
 import * as schema from "./schema.ts";
 
@@ -69,8 +69,7 @@ const toReminder = (r: typeof schema.reminders.$inferSelect): Reminder => ({
   createdAt: iso(r.createdAt),
 });
 
-/** A day, for the bounds of a week: a session's instant may sit a day either side of the week's UTC dates. */
-const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
 const toSession = (s: typeof schema.routineSessions.$inferSelect, r: Pick<typeof schema.routines.$inferSelect, "owner" | "title">): RoutineSession => ({
   id: s.id,
@@ -114,7 +113,7 @@ function askingPerson(actor: Actor, sourceMessage: string, thing = "a reminder")
   return person;
 }
 
-export function backlogRouter(db: BacklogDb) {
+export function backlogRouter(db: BacklogDb, timeZone: string) {
   const reminderRow = async (id: string) => {
     const row = await db.query.reminders.findFirst({ where: eq(schema.reminders.id, id) });
     if (row === undefined) forbid(`no reminder ${id}`);
@@ -175,11 +174,14 @@ export function backlogRouter(db: BacklogDb) {
     if (routines.length !== ids.length || routines.some((r) => r.status !== RoutineStatus.active)) forbid("RTN-3: only a saved routine has sessions");
     if (owner !== null && routines.some((r) => r.owner !== owner)) forbid("PRV-1: a job can only place its own person's routines");
     const byId = new Map(routines.map((r) => [r.id, r]));
-    const weekStart = new Date(`${input.week}T00:00:00Z`).getTime() - DAY_MS;
-    const weekEnd = weekStart + 9 * DAY_MS;
+    // Between the week's Monday and the next, in the house's time zone, and as long as the routine says.
+    const weekStart = startOfLocalDay(input.week, timeZone).getTime();
+    const weekEnd = startOfLocalDay(addLocalDays(input.week, 7), timeZone).getTime();
     for (const p of input.placed) {
       const starts = new Date(p.startsAt).getTime();
-      if (starts < weekStart || starts > weekEnd || new Date(p.endsAt).getTime() <= starts) forbid("RTN-3: a session is placed inside its week");
+      const ends = new Date(p.endsAt).getTime();
+      const minutes = byId.get(p.routine)?.minutes ?? 0;
+      if (starts < weekStart || ends > weekEnd || ends - starts !== minutes * MINUTE_MS) forbid("RTN-3: a session is placed inside its week, as long as its routine");
     }
     for (const r of routines) {
       const count = input.placed.filter((p) => p.routine === r.id).length + input.unplaced.filter((u) => u.routine === r.id).reduce((n, u) => n + u.count, 0);
@@ -187,8 +189,10 @@ export function backlogRouter(db: BacklogDb) {
     }
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`routine-sessions:${input.week}`}, 0))`);
-      const existing = await tx.query.routineSessions.findMany({ where: eq(schema.routineSessions.week, input.week), with: { routine: true } });
-      const done = new Set(existing.map((e) => e.routineId));
+      const week = await tx.query.routineSessions.findMany({ where: eq(schema.routineSessions.week, input.week), with: { routine: true } });
+      const done = new Set(week.map((e) => e.routineId));
+      // Only sessions of routines still saved are taken, as `routineSessions` (what the planner read) has it.
+      const existing = week.filter((e) => e.routine.status === RoutineStatus.active);
       const placed = input.placed.filter((p) => !done.has(p.routine));
       const clashed = placed.some((p) => {
         const mine = byId.get(p.routine)?.owner;

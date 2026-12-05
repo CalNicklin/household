@@ -25,6 +25,7 @@ const said = async (text: string, person = "tom") => replyTo(await h.sayAndWait(
 const sessions = async (week: string) => h.rt.system("t").backlog.routineSessions({ from: week, to: week });
 const tom = () => h.rt.as({ kind: ActorKind.person, person: "tom" });
 let routines: Routine[] = [];
+const onSundayToday = async () => (await screenView(h.rt, "tom", "2026-11-15")).blocks.filter((b) => b.id.startsWith("routine-session:"));
 const onSunday = async () => (await weekView(h.rt, "tom")).days.find((d) => d.date === "2026-11-15")?.blocks.filter((b) => b.id.startsWith("routine-session:")) ?? [];
 
 describe("RTN-3: each week, a routine's sessions are placed in its owner's free time", () => {
@@ -93,8 +94,10 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
 
   test("[RTN-3] a day that becomes slow, sick or away after its sessions were placed shows none of them", async () => {
     expect(await onSunday()).toHaveLength(2);
+    expect(await onSundayToday()).toHaveLength(2);
     await tom().household.setMode({ mode: ModeKind.sick, startsAt: atLocal("2026-11-15", 0, 0, TZ).toISOString(), endsAt: atLocal("2026-11-16", 0, 0, TZ).toISOString() });
     expect(await onSunday()).toEqual([]);
+    expect(await onSundayToday()).toEqual([]);
   });
 
   test("[RTN-3] two placings at once place a routine's week once, and one that would land on top of another's sessions is turned back", async () => {
@@ -107,11 +110,30 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
     const both = await Promise.all([placeWeek(h.rt, [bike], h.ports.clock.now(), false, write), placeWeek(h.rt, [bike], h.ports.clock.now(), false, write)]);
     const bikes = (await sessions(week)).filter((s) => s.routine === bike.id);
     expect(bikes).toHaveLength(3);
-    expect(both.flat().flatMap((p) => p.placed)).toHaveLength(3);
+    // Both say the same three times: the one that came second reads back what the first stored.
+    const times = (i: number) => both[i]?.flatMap((p) => p.placed.map((x) => x.startsAt)) ?? [];
+    expect(times(0)).toHaveLength(3);
+    expect(times(1)).toEqual(times(0));
     const first = bikes[0];
     if (first?.startsAt === null || first?.startsAt === undefined || first.endsAt === null) throw new Error("no bike session");
-    expect(await write({ week, placed: [{ routine: guitar.id, startsAt: first.startsAt, endsAt: first.endsAt }], unplaced: [], toldInChat: false })).toEqual({ sessions: [], clashed: true });
+    const onTop = { routine: guitar.id, startsAt: first.startsAt, endsAt: new Date(new Date(first.startsAt).getTime() + guitar.minutes * 60_000).toISOString() };
+    expect(await write({ week, placed: [onTop], unplaced: [], toldInChat: false })).toEqual({ sessions: [], clashed: true });
     expect((await sessions(week)).filter((s) => s.routine === guitar.id)).toEqual([]);
+  });
+
+  test("[RTN-3] a placing turned back because another wrote on top of it meanwhile reads the week again and places afresh", async () => {
+    const week = "2026-11-30";
+    h.ports.clock.set(atLocal(week, 5, 0, TZ).toISOString());
+    const guitar = routines.find((r) => r.title === "Guitar practice");
+    if (guitar === undefined) throw new Error("routines missing");
+    let tries = 0;
+    const placed = await placeWeek(h.rt, [guitar], h.ports.clock.now(), false, async (input) => {
+      tries++;
+      return tries === 1 ? { sessions: [], clashed: true } : h.rt.system("t").backlog.placeSessions(input);
+    });
+    expect(tries).toBe(2);
+    expect(placed.flatMap((p) => p.placed)).toHaveLength(7);
+    expect((await sessions(week)).filter((s) => s.routine === guitar.id)).toHaveLength(7);
   });
 
   test("[RTN-3][PRV-1] placing takes only a Monday's week, times inside it, no more than the routine's times a week, and a job only for its own person", async () => {
@@ -123,6 +145,8 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
     await expect(api.backlog.placeSessions({ week: "2026-11-24", placed: [slot], unplaced: [], toldInChat: false })).rejects.toThrow(/starts on a Monday/);
     await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, startsAt: atLocal("2026-12-07", 18, 0, TZ).toISOString(), endsAt: atLocal("2026-12-07", 19, 0, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/inside its week/);
     await expect(api.backlog.placeSessions({ week, placed: [slot], unplaced: [{ routine: guitar.id, count: 7 }], toldInChat: false })).rejects.toThrow(/times a week/);
+    await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, endsAt: atLocal(week, 20, 0, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/as long as its routine/);
+    await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, startsAt: atLocal("2026-11-30", 0, 0, TZ).toISOString(), endsAt: atLocal("2026-11-30", 0, 30, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/inside its week/);
     const forPriya = h.rt.as({ kind: ActorKind.agent, job: "j1", onBehalfOf: "priya", message: "m1" });
     await expect(forPriya.backlog.placeOwnSessions({ week, placed: [slot], unplaced: [], toldInChat: true })).rejects.toThrow(/PRV-1/);
     expect(await sessions(week)).toEqual([]);
