@@ -1,4 +1,4 @@
-import { ActorKind, Channel, RoutineCondition, RoutineStatus } from "@household/contracts";
+import { ActorKind, Channel, RoutineCondition, RoutineStatus, zAppMessageOutput } from "@household/contracts";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { practicePhoto } from "../../practice/photo.ts";
@@ -90,6 +90,18 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     await said("no");
   });
 
+  test("[RTN-1] the message that asked for a routine can't also save, change or drop it: it is read back first", async () => {
+    const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "same-turn" });
+    const draft = { routines: [{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [] }], createdVia: Channel.app, sourceMessage: "same-turn" };
+    const [guitar] = await job.backlog.draftRoutines(draft);
+    if (guitar === undefined) throw new Error("no draft");
+    await expect(job.backlog.saveRoutines({ ids: [guitar.id], sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
+    await expect(job.backlog.setRoutine({ id: guitar.id, minutes: 60, sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
+    await expect(job.backlog.discardRoutines({ ids: [guitar.id], sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
+    expect((await waiting("tom")).map((r) => [r.title, r.status])).toEqual([["Guitar", RoutineStatus.draft]]);
+    await said("no");
+  });
+
   test("[RTN-1][RTN-2] a photo of a written list in the app's chat: each line is a routine, and the photo itself is kept nowhere", async () => {
     const photo = practicePhoto("Guitar - 3x a week, 30 min\nBike ride, weekends, 2 hours\nStretching every day 15 minutes");
     const res = await post("tom", "photo-1", { text: "schedule these in for me on a weekly basis", photo: { mediaType: "image/png", data: Buffer.from(photo).toString("base64") } });
@@ -126,6 +138,22 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
   test("[RTN-1] a photo bigger than a model can read is refused before it is read", async () => {
     const res = await post("tom", "photo-3", { text: "", photo: { mediaType: "image/png", data: "A".repeat(7_500_000) } });
     expect(res.status).toBe(413);
+  });
+
+  test("[RTN-1] bytes that aren't the photo they say they are are refused, and nothing is held", async () => {
+    const res = await post("tom", "photo-4", { text: "", photo: { mediaType: "image/jpeg", data: Buffer.from(practicePhoto("Swim")).toString("base64") } });
+    expect(res.status).toBe(415);
+    expect(h.rt.photos.get("app:tom:photo-4")).toBeNull();
+  });
+
+  test("[RTN-2] a photo sent again after its job ran is not held again", async () => {
+    const photo = { mediaType: "image/png", data: Buffer.from(practicePhoto("Swim twice a week")).toString("base64") };
+    await post("tom", "photo-5", { text: "schedule this", photo });
+    expect((await jobForKey(h.rt, "app:tom:photo-5")).job.status).toBe("succeeded");
+    const again = await post("tom", "photo-5", { text: "schedule this", photo });
+    expect(zAppMessageOutput.parse(await again.json()).duplicate).toBe(true);
+    expect(h.rt.photos.get("app:tom:photo-5")).toBeNull();
+    await said("no");
   });
 
   test("[RTN-1] 'remind me to practise guitar' is still a reminder, and a one-off job is still a capture", async () => {

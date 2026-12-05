@@ -6,7 +6,7 @@ import { inQuietHours } from "../rules/budget.ts";
 import { adultsOf, contextLine, eventsOn } from "../rules/day.ts";
 import { parseOrder } from "../rules/orders.ts";
 import { reminderFor, reminderWhen, retimeWhen } from "../rules/remind.ts";
-import { readChange, readRoutine, routinesWords, routineTitles, routineWords, whichRoutine } from "../rules/routine.ts";
+import { readChange, readRoutine, routinesWords, routineTitles, routineWords, waitingSince, whichRoutine } from "../rules/routine.ts";
 import { guessTags } from "../rules/tags.ts";
 import { dayIn, daysIn } from "../rules/when.ts";
 import { addLocalDays, atLocal, clock, localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
@@ -321,9 +321,15 @@ export function houseTools(scope: JobScope) {
     }),
   });
 
-  /** RTN-1: this person's routines still waiting to be saved: today's, as the chat read them back. */
-  const waitingRoutines = async () =>
-    scope.person === null ? [] : api.backlog.pendingRoutines({ owner: scope.person, since: startOfLocalDay(today(), tz).toISOString() });
+  /**
+   * RTN-1: this person's routines waiting for a reply, as the chat read them back. Never ones this
+   * message asked for: those are read back first, and only a later reply saves, changes or drops them.
+   */
+  const waitingRoutines = async () => {
+    if (scope.person === null) return [];
+    const waiting = await api.backlog.pendingRoutines({ owner: scope.person, since: waitingSince(today(), tz) });
+    return waiting.filter((r) => r.sourceMessage !== scope.messageId);
+  };
   const NOTHING_WAITING = "There's nothing waiting to be saved. Tell me what you'd like to do regularly and I'll schedule it.";
 
   /**

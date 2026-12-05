@@ -3,7 +3,16 @@
  * it suits. The agent only passes each routine's phrase as they said it (or as it is written in their
  * photo); these rules read the parts, so nothing about how often or how long is the model's guess.
  */
-import { RoutineCondition, RoutineConditionLabel, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek } from "@household/contracts";
+import { type LocalDate, RoutineCondition, RoutineConditionLabel, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek } from "@household/contracts";
+import { addLocalDays, startOfLocalDay } from "../time.ts";
+
+/**
+ * RTN-1: routines read back since the start of yesterday can still be answered, so routines read back at
+ * 23:58 can be saved at 00:01. Only the latest unanswered ask is ever waiting (draftRoutines).
+ */
+export function waitingSince(today: LocalDate, timeZone: string): string {
+  return startOfLocalDay(addLocalDays(today, -1), timeZone).toISOString();
+}
 
 /** What a routine is taken to be when the words don't say: once a week, half an hour, any free time. */
 const ROUTINE_DEFAULTS = { timesPerWeek: 1, minutes: 30 } as const;

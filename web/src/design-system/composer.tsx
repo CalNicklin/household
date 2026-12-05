@@ -76,7 +76,7 @@ export function Composer({
   const [line, setLine] = useState<MicLine | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<Recognition | null>(null);
-  const { photo, pick, sendWith } = usePhoto(onSend, setLine, input);
+  const { photo, pick, sendWith } = usePhoto(onSend, setLine, input, setText);
 
   const send = (value: string, spoken: boolean) => {
     const trimmed = value.trim();
@@ -196,13 +196,14 @@ export function Composer({
 }
 
 /**
- * RTN-1: the photo waiting to go with the next message. It is sent with the words, and comes back to
- * try again if it couldn't be sent.
+ * RTN-1: the photo waiting to go with the next message. It is sent with the words, and both come back
+ * to try again if they couldn't be sent.
  */
 function usePhoto(
   onSend: (text: string, spoken: boolean, photo: File | null) => Promise<boolean>,
   setLine: (line: MicLine | null) => void,
   input: RefObject<HTMLInputElement | null>,
+  restore: (text: string) => void,
 ) {
   const [photo, setPhoto] = useState<File | null>(null);
   const pick = (file: File | null) => {
@@ -216,6 +217,7 @@ function usePhoto(
     void onSend(text, spoken, sending).then((sent) => {
       if (sent || sending === null) return sent;
       setPhoto(sending);
+      restore(text);
       setLine("photoFailed");
       return sent;
     });

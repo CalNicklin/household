@@ -235,7 +235,7 @@ export type Reminder = z.infer<typeof zReminder>;
 
 /** RTN-1: one of a person's routines: what it is, how many times a week, how long, and when it suits. */
 export const zRoutineParts = z.object({
-  title: z.string().min(1),
+  title: z.string().trim().min(1),
   timesPerWeek: z.number().int().min(RoutineTimesPerWeek.min).max(RoutineTimesPerWeek.max),
   minutes: z.number().int().min(RoutineMinutes.min).max(RoutineMinutes.max),
   conditions: z.array(zRoutineCondition),
@@ -248,6 +248,8 @@ export const zRoutine = zRoutineParts.extend({
   owner: z.string(),
   status: zRoutineStatus,
   createdVia: zChannel,
+  /** The message that asked for it; only a later one can save, change or drop it (RTN-1). */
+  sourceMessage: z.string(),
   createdAt: zIsoDateTime,
 });
 export type Routine = z.infer<typeof zRoutine>;

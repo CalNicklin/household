@@ -286,7 +286,7 @@ export const zPhotoMediaType = z.enum(PhotoMediaType);
 
 /** RTN-1: how often a routine can be asked for: once a week up to every day. */
 export const RoutineTimesPerWeek = { min: 1, max: 7 } as const;
-/** RTN-1: a session's length, in minutes, and the step the one-tap fix moves it by. */
+/** RTN-1: a session's length, in minutes, and the step it is rounded to. */
 export const RoutineMinutes = { min: 15, max: 240, step: 15 } as const;
 
 /** RTN-1: one tap on + or − moves a length to the next step of 15 minutes up or down ("20 min" → 30 or 15). */

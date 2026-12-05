@@ -71,6 +71,7 @@ const toRoutine = (r: typeof schema.routines.$inferSelect): Routine => ({
   conditions: r.conditions,
   status: r.status,
   createdVia: r.createdVia,
+  sourceMessage: r.sourceMessage,
   createdAt: iso(r.createdAt),
 });
 
@@ -131,6 +132,9 @@ export function backlogRouter(db: BacklogDb) {
     const rows = await db.select().from(schema.routines).where(inArray(schema.routines.id, [...ids]));
     if (rows.length !== new Set(ids).size) forbid("no such routine");
     if (rows.some((r) => r.owner !== person)) forbid("PRV-1: only its owner can change a routine");
+    // RTN-1: a routine is read back before anything happens to it, so the message that asked for it
+    // can't also change, save or turn it down: only a later reply can.
+    if (rows.some((r) => r.sourceMessage === sourceMessage)) forbid("RTN-1: a routine waits for a reply once it has been read back");
     return rows;
   };
   return router({
@@ -353,11 +357,12 @@ export function backlogRouter(db: BacklogDb) {
         if (existing.length > 0) return existing.map(toRoutine);
         // A new ask replaces any of this person's routines still waiting from an earlier one: only the
         // latest reading is waiting for a yes, and nothing unanswered is ever saved.
-        await db
-          .update(schema.routines)
-          .set({ status: RoutineStatus.discarded })
-          .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft)));
-        const rows = await db
+        const rows = await db.transaction(async (tx) => {
+          await tx
+            .update(schema.routines)
+            .set({ status: RoutineStatus.discarded })
+            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft)));
+          return tx
           .insert(schema.routines)
           .values(
             input.routines.map((r, position) => ({
@@ -373,6 +378,7 @@ export function backlogRouter(db: BacklogDb) {
             })),
           )
           .returning();
+        });
         ctx.publish("backlog");
         return rows.sort((a, b) => a.position - b.position).map(toRoutine);
       }),
@@ -395,8 +401,10 @@ export function backlogRouter(db: BacklogDb) {
           .select()
           .from(schema.routines)
           .where(and(eq(schema.routines.owner, input.owner), eq(schema.routines.status, RoutineStatus.draft), gte(schema.routines.createdAt, new Date(input.since))))
-          .orderBy(asc(schema.routines.position));
-        return drafts.map(toRoutine);
+          .orderBy(desc(schema.routines.createdAt), asc(schema.routines.position));
+        // Two asks at once could both leave drafts: only the newest is the one read back last.
+        const latest = drafts[0]?.sourceMessage;
+        return drafts.filter((r) => r.sourceMessage === latest).map(toRoutine);
       }),
 
     /** RTN-1: a part of a routine changed because its owner said so. Only while it waits to be saved. */

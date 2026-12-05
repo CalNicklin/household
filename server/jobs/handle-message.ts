@@ -5,8 +5,8 @@ import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/sc
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
-import { routinesWords } from "../rules/routine.ts";
-import { localDate, longDate, startOfLocalDay } from "../time.ts";
+import { routinesWords, waitingSince } from "../rules/routine.ts";
+import { localDate, longDate } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { applyEffects, type ReplanFailure } from "./effects.ts";
 import { runTimer } from "./timers.ts";
@@ -55,8 +55,7 @@ function heldPhoto(m: Pick<InboundMessage, "attachments" | "dedupeKey">): HeldPh
 async function waitingWords(meta: Meta, now: Date): Promise<string | null> {
   if (meta.person === null || meta.channel === Channel.email) return null;
   const rt = jobRuntime();
-  const since = startOfLocalDay(localDate(now, rt.timeZone), rt.timeZone).toISOString();
-  const waiting = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since });
+  const waiting = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
   return waiting.length === 0 ? null : routinesWords(waiting);
 }
 

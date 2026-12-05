@@ -82,10 +82,15 @@ class PhotoHold {
     this.#now = now;
   }
 
-  hold(key: string, photo: HeldPhoto): void {
-    const now = this.#now();
+  /** Drop every photo held too long; run on every hold and get, so none outlives its time. */
+  #sweep(now: number): void {
     // limit: photoHoldMs
     for (const [k, p] of this.#photos) if (now - p.at > Limits.photoHoldMs.value) this.#photos.delete(k);
+  }
+
+  hold(key: string, photo: HeldPhoto): void {
+    const now = this.#now();
+    this.#sweep(now);
     this.#photos.delete(key);
     this.#photos.set(key, { ...photo, at: now });
     // limit: photosHeld
@@ -97,10 +102,9 @@ class PhotoHold {
   }
 
   get(key: string): HeldPhoto | null {
+    this.#sweep(this.#now());
     const p = this.#photos.get(key);
-    // limit: photoHoldMs
-    if (p === undefined || this.#now() - p.at > Limits.photoHoldMs.value) return null;
-    return { bytes: p.bytes, mediaType: p.mediaType };
+    return p === undefined ? null : { bytes: p.bytes, mediaType: p.mediaType };
   }
 
   drop(key: string): void {

@@ -53,11 +53,11 @@ function useSay() {
     }
     // RTN-1: a photo is sent now, never queued (RTN-2); if it can't be, the composer keeps it.
     const upload = await photoForUpload(photo);
-    if (upload === null) return false;
-    await flushed;
     const before = newestExchange();
-    const sent = await sayWithPhoto({ ...input, photo: upload });
-    if (sent) markSaid(before, text === "" ? "A photo" : text);
+    const sent = upload !== null && (await flushed.then(() => sayWithPhoto({ ...input, photo: upload })));
+    // What it was about comes back with the words and the photo, to try again.
+    if (!sent) setAbout(about);
+    else markSaid(before, text === "" ? "A photo" : text);
     await queryClient.invalidateQueries();
     return sent;
   };
