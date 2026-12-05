@@ -3,7 +3,7 @@
  * it suits. The agent only passes each routine's phrase as they said it (or as it is written in their
  * photo); these rules read the parts, so nothing about how often or how long is the model's guess.
  */
-import { type LocalDate, RoutineCondition, RoutineConditionLabel, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek } from "@household/contracts";
+import { type LocalDate, RoutineCondition, RoutineConditionLabel, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek, RoutineTitle } from "@household/contracts";
 import { addLocalDays, startOfLocalDay } from "../time.ts";
 
 /**
@@ -58,6 +58,13 @@ const FREQUENCY: readonly ((text: string) => Read | null)[] = [
 
 const MINUTES: readonly ((text: string) => Read | null)[] = [
   (t) => {
+    // "1 hour 30 minutes", "2 hrs and 15 min", "an hour 45"
+    const re = /\b(\d+|an?|one|two|three|four)\s*(?:hours?|hrs?|h)\s*(?:and\s+)?(\d+)\s*(?:minutes?|mins?|m)?\b/i;
+    const m = re.exec(t);
+    if (m?.[1] === undefined || m[2] === undefined) return null;
+    return { value: (Number.isNaN(Number(m[1])) ? numberOf(m[1]) : Number(m[1])) * 60 + Number(m[2]), words: re };
+  },
+  (t) => {
     const re = /\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:1\.5|one and a half)\s*(?:hours?|hrs?)\b/i;
     return re.test(t) ? { value: 90, words: re } : null;
   },
@@ -91,14 +98,23 @@ const CONDITIONS: Record<RoutineCondition, RegExp> = {
   [RoutineCondition.weekends]: /\b(?:at\s+(?:the\s+)?weekends?|on\s+(?:the\s+)?weekends?|weekends?)\b/i,
 };
 
+/** Words that rule a condition out rather than ask for it: "not at weekends", "no evenings". */
+const RULED_OUT = "\\b(?:not|no|never|except|without|avoid(?:ing)?)\\s+(?:(?:in|at|on|during)\\s+(?:the\\s+)?)?";
+/** Ruling one of these out is asking for the other. */
+const OPPOSITE: Partial<Record<RoutineCondition, RoutineCondition>> = {
+  [RoutineCondition.weekends]: RoutineCondition.weekdays,
+  [RoutineCondition.weekdays]: RoutineCondition.weekends,
+};
+
 /** Words around the parts that aren't the routine's name. */
 const FILLER =
-  /^(?:(?:please|can you|could you|i want to|i'd like to|i would like to|i need to|i should|help me|schedule(?: in)?|put in|book in|fit in|add|plan|do|go|get out on|get out for|for me|my)\s+)+|\b(?:for|about|around|roughly|approx(?:imately)?|at least|each|every|a|per|session|sessions|time|times|only|ideally)\s*$/i;
+  /^(?:(?:please|can you|could you|i want to|i'd like to|i would like to|i need to|i should|help me|schedule(?: in)?|put in|book in|fit in|add|plan|do|go for an?|go for|go|get out on|get out for|for me|my)\s+)+|\b(?:for|about|around|roughly|approx(?:imately)?|at least|each|every|a|per|session|sessions|time|times|only|ideally)\s*$/i;
 
 function tidyTitle(rest: string): string {
   let t = rest
     .replace(/\(\s*\)|\[\s*\]/g, " ")
-    .replace(/\s*[,;:–—-]+\s*/g, ", ")
+    // A dash with space beside it separates ("Guitar - 3x a week"); a hyphen in a word doesn't ("Tai-chi").
+    .replace(/\s*[,;:–—]+\s*|\s+-+\s*|\s*-+\s+|^-+|-+$/g, ", ")
     .replace(/\s+/g, " ")
     .trim();
   for (let i = 0; i < 6; i++) {
@@ -111,6 +127,8 @@ function tidyTitle(rest: string): string {
     if (t === before) break;
   }
   t = t.replace(/(?:,\s*)+/g, ", ").replace(/^,\s*|,\s*$/g, "").trim();
+  // A name, not a paragraph: cut at the last whole word that fits.
+  if (t.length > RoutineTitle.maxChars) t = t.slice(0, RoutineTitle.maxChars + 1).replace(/\s+\S*$/, "").replace(/[,.\s]+$/, "");
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -143,6 +161,14 @@ export function readRoutine(phrase: string): RoutineParts | null {
   if (minutes !== null) rest = rest.replace(minutes.words, " ");
   const conditions: RoutineCondition[] = [];
   for (const condition of Object.values(RoutineCondition)) {
+    // "not at weekends", "no evenings": ruled out, never asked for. Not at weekends is on weekdays.
+    const negated = new RegExp(`${RULED_OUT}(?:${CONDITIONS[condition].source})`, "gi");
+    if (negated.test(rest)) {
+      rest = rest.replace(negated, " ");
+      const opposite = OPPOSITE[condition];
+      if (opposite !== undefined) conditions.push(opposite);
+      continue;
+    }
     const re = CONDITIONS[condition];
     if (!re.test(rest)) continue;
     conditions.push(condition);

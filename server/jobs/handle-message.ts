@@ -51,11 +51,13 @@ function heldPhoto(m: Pick<InboundMessage, "attachments" | "dedupeKey">): HeldPh
   return jobRuntime().photos.get(m.dedupeKey) ?? LOST;
 }
 
-/** RTN-1: routines read back today and not yet saved, so "yes" or "make it four times a week" is about them. */
-async function waitingWords(meta: Meta, now: Date): Promise<string | null> {
+/** RTN-1: routines read back (since the start of yesterday) and not yet saved, so "yes" or "make it four times a week" is about them. */
+async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<string | null> {
   if (meta.person === null || meta.channel === Channel.email) return null;
   const rt = jobRuntime();
-  const waiting = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
+  const all = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
+  // A retried job's own drafts aren't waiting for it: it asked for them (the tools agree, RTN-1).
+  const waiting = all.filter((r) => r.sourceMessage !== messageId);
   return waiting.length === 0 ? null : routinesWords(waiting);
 }
 
@@ -70,6 +72,7 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const m = await rt.system("job").jobs.message({ id: messageId });
     const text = m?.text ?? "";
     const photo = m === null ? null : heldPhoto(m);
+    scope.withPhoto = photo !== null;
     if (photo === LOST) return { reply: PHOTO_LOST, inputTokens: 0, outputTokens: 0, costMicros: 0, intent: "photo-lost", effects: scope.effects, toolCalls: scope.toolCalls };
     const audio = m?.attachments.find((a) => a.kind === AttachmentKind.audio);
     const words = text !== "" ? text : audio?.kind === AttachmentKind.audio ? audio.transcript : "";
@@ -80,7 +83,7 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const personName = people.find((p) => p.id === meta.person)?.name ?? "someone";
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
-    const waiting = await waitingWords(meta, now);
+    const waiting = await waitingWords(meta, messageId, now);
     result = await agent.respond({
       text: words,
       personName,

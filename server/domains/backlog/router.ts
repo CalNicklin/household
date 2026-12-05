@@ -390,7 +390,7 @@ export function backlogRouter(db: BacklogDb) {
 
     /**
      * RTN-1: their routines still waiting to be saved: the ones their latest ask since `since` (the start
-     * of today) drafted, in the order they said them. Read into the prompt so "yes" and "make it four
+     * of yesterday, waitingSince) drafted, in the order they said them. Read into the prompt so "yes" and "make it four
      * times a week" know what they are about.
      */
     pendingRoutines: readProcedure

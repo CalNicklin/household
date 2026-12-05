@@ -331,6 +331,8 @@ export function houseTools(scope: JobScope) {
     return waiting.filter((r) => r.sourceMessage !== scope.messageId);
   };
   const NOTHING_WAITING = "There's nothing waiting to be saved. Tell me what you'd like to do regularly and I'll schedule it.";
+  // A photo's words are never a yes, a no or a change: only the person's own reply is (RTN-1).
+  const PHOTO_IS_NOT_A_REPLY = "I've read the photo, but it can't answer for you: reply in the chat to save, change or drop what's waiting.";
 
   /**
    * RTN-1: things someone wants to do regularly for themselves. The model passes each one's words as
@@ -361,6 +363,7 @@ export function houseTools(scope: JobScope) {
     inputSchema: z.object({ change: z.string().min(1), which: z.string().nullable().optional() }),
     execute: record("change_routine", async (input: { change: string; which?: string | null | undefined }) => {
       if (fromEmail()) return { changed: false, say: "" };
+      if (scope.withPhoto) return { changed: false, say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { changed: false, say: NOTHING_WAITING };
       const routine = whichRoutine(`${input.which ?? ""} ${input.change}`, waiting);
@@ -379,6 +382,7 @@ export function houseTools(scope: JobScope) {
     inputSchema: z.object({}),
     execute: record("save_routines", async () => {
       if (fromEmail()) return { saved: 0, say: "" };
+      if (scope.withPhoto) return { saved: 0, say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { saved: 0, say: NOTHING_WAITING };
       const saved = await api.backlog.saveRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });
@@ -393,6 +397,7 @@ export function houseTools(scope: JobScope) {
     inputSchema: z.object({}),
     execute: record("discard_routines", async () => {
       if (fromEmail()) return { discarded: 0, say: "" };
+      if (scope.withPhoto) return { discarded: 0, say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { discarded: 0, say: NOTHING_WAITING };
       await api.backlog.discardRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });

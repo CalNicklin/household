@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   RoutineMinutes,
   RoutineTimesPerWeek,
+  RoutineTitle,
   zActionKind,
   zBacklogStatus,
   zBacklogTag,
@@ -235,7 +236,7 @@ export type Reminder = z.infer<typeof zReminder>;
 
 /** RTN-1: one of a person's routines: what it is, how many times a week, how long, and when it suits. */
 export const zRoutineParts = z.object({
-  title: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(RoutineTitle.maxChars),
   timesPerWeek: z.number().int().min(RoutineTimesPerWeek.min).max(RoutineTimesPerWeek.max),
   minutes: z.number().int().min(RoutineMinutes.min).max(RoutineMinutes.max),
   conditions: z.array(zRoutineCondition),

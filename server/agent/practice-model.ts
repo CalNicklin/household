@@ -197,13 +197,17 @@ function routineCall(prompt: string, text: string, photo: string | null): Call |
     const answer = waiting ? answerToWaiting(text) : nothingWaiting(text);
     if (answer !== null) return answer;
   }
-  if (/^(?:please\s+)?(?:can you\s+)?remind\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
+  // "change my daily reminder to 8" is about a reminder, not a routine.
+  if (/^(?:please\s+)?(?:can you\s+)?remind\b|\breminders?\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
   const routines = routinePhrases(text, photo);
   return routines.length > 0 ? { tool: "schedule_routines", input: { routines } } : null;
 }
 
 function answerToWaiting(text: string): Call | null {
   if (/^(?:please\s+)?(?:can you\s+)?schedule\b/i.test(text)) return null;
+  // "yes, but evenings only" and "no weekends please" are changes: a yes or no is only one with nothing to change after it.
+  const after = text.replace(ROUTINE_YES, "").replace(ROUTINE_NO, "");
+  if (after !== text && ROUTINE_CHANGE.test(after)) return { tool: "change_routine", input: { change: text } };
   if (ROUTINE_YES.test(text)) return { tool: "save_routines", input: {} };
   if (ROUTINE_NO.test(text)) return { tool: "discard_routines", input: {} };
   return ROUTINE_CHANGE.test(text) ? { tool: "change_routine", input: { change: text } } : null;

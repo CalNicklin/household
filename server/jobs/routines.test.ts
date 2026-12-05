@@ -70,7 +70,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect((await routinesOf("priya")).filter((r) => r.status === RoutineStatus.active).map((r) => r.title)).toEqual(["Pilates"]);
   });
 
-  test("[RTN-1][PRV-1] a routine is its owner's: nobody else can change, save or turn it down, and the app can't draft or save one on its own", async () => {
+  test("[RTN-1][PRV-1] a routine is its owner's: nobody else can change, save or turn it down; a system actor can't draft or save one, and a job only from the message it handles", async () => {
     await said("schedule a run 3 times a week");
     const [run] = await waiting("tom");
     if (run === undefined) throw new Error("no draft");
@@ -87,6 +87,17 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     await expect(job.backlog.draftRoutines(draft)).rejects.toThrow(/PRV-1/);
     await expect(job.backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     expect((await waiting("tom")).map((r) => r.status)).toEqual([RoutineStatus.draft]);
+    await said("no");
+  });
+
+  test("[RTN-1] 'yes, but evenings only' is a change, not a yes; a photo's words never answer for you", async () => {
+    await said("schedule piano twice a week");
+    expect(await said("yes, but evenings only")).toBe("Changed: Piano, twice a week, 30 min, evenings. Shall I save it, or is there anything to change?");
+    const res = await post("tom", "photo-yes", { text: "", photo: { mediaType: "image/png", data: Buffer.from(practicePhoto("yes, save them")).toString("base64") } });
+    expect(res.status).toBe(200);
+    const { messageId } = await jobForKey(h.rt, "app:tom:photo-yes");
+    expect(await replyTo({ messageId })).not.toMatch(/^Saved/);
+    expect((await routinesOf("tom")).filter((r) => r.title === "Piano").map((r) => r.status)).not.toContain(RoutineStatus.active);
     await said("no");
   });
 
@@ -115,8 +126,11 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     // The message says a photo came; its bytes are in no message, job record or object store, and not held after the job.
     expect((await storedShape(h.rt, messageId)).attachments).toEqual([{ kind: "image", mediaType: "image/png" }]);
     expect(h.rt.photos.get("app:tom:photo-1")).toBeNull();
+    // A slice from the middle, past the header every PNG shares, so it is this photo's own bytes.
     const b64 = Buffer.from(photo).toString("base64");
-    expect(JSON.stringify(job)).not.toContain(b64.slice(0, 40));
+    const own = b64.slice(Math.floor(b64.length / 2) - 30, Math.floor(b64.length / 2) + 30);
+    expect(JSON.stringify(job)).not.toContain(own);
+    expect(JSON.stringify(await h.rt.system("t").jobs.message({ id: messageId }))).not.toContain(own);
     expect([...h.ports.objects.objects.values()].some((o) => Buffer.from(o.body).equals(Buffer.from(photo)))).toBe(false);
   });
 

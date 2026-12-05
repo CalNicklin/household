@@ -33,6 +33,28 @@ describe("RTN-1: a routine read from what someone said or wrote", () => {
     expect(long("practice scales 20-30 minutes")).toBe(30);
   });
 
+  test("[RTN-1] hours and minutes together are both read: 1 hour 30 minutes is 90", () => {
+    expect(readRoutine("yoga 1 hour 15 min")).toMatchObject({ title: "Yoga", minutes: 75 });
+    expect(readRoutine("1 hour 30 minutes yoga")).toMatchObject({ title: "Yoga", minutes: 90 });
+    expect(long("long ride 2 hrs and 30 mins")).toBe(150);
+  });
+
+  test("[RTN-1] a condition ruled out is never asked for: not at weekends is weekdays, no evenings is any time", () => {
+    expect(readRoutine("guitar 3 times a week, no weekends")).toEqual({ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [RoutineCondition.weekdays] });
+    expect(readRoutine("swim twice a week, not in the evenings")).toEqual({ title: "Swim", timesPerWeek: 2, minutes: 30, conditions: [] });
+    expect(readRoutine("Run 3x a week, not weekends")?.conditions).toEqual([RoutineCondition.weekdays]);
+  });
+
+  test("[RTN-1] a name keeps its hyphens and drops 'go for'; a long one is cut at a whole word", () => {
+    expect(readRoutine("Tai-chi twice a week")?.title).toBe("Tai-chi");
+    expect(readRoutine("pull-ups every day 15 minutes")?.title).toBe("Pull-ups");
+    expect(readRoutine("Guitar - 3x a week, 30 min")?.title).toBe("Guitar");
+    expect(readRoutine("go for a run 3 times a week")?.title).toBe("Run");
+    const cut = readRoutine(`${"practise the very long and winding scales ".repeat(4)}twice a week`)?.title ?? "";
+    expect(cut.length).toBeLessThanOrEqual(60);
+    expect(cut).toMatch(/[a-z]$/);
+  });
+
   test("[RTN-1] a length is kept as said, within a sensible session; one tap steps it by 15 minutes", () => {
     expect(sessionMinutes(20)).toBe(20);
     expect(sessionMinutes(5)).toBe(15);

@@ -26,6 +26,8 @@ export type JobScope = {
   api: Api;
   effects: Effects;
   toolCalls: ToolCall[];
+  /** RTN-1: this message came with a photo, whose words are never a reply to routines waiting. */
+  withPhoto: boolean;
 };
 
 export function emptyEffects(): Effects {
@@ -42,5 +44,6 @@ export function jobScope(rt: Runtime, jobId: string, messageId: string, person: 
     api: rt.as({ kind: ActorKind.agent, job: jobId, onBehalfOf: person, message: messageId }),
     effects: emptyEffects(),
     toolCalls: [],
+    withPhoto: false,
   };
 }
