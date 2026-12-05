@@ -2,7 +2,7 @@
  * RTN-3: place a week's routine sessions. The rules give the allowed gaps and choose among them
  * (server/rules/sessions.ts); this gathers the facts they need and writes what they chose.
  */
-import { type Block, BlockType, type LocalDate, type Person, Placement, type PlaceSessionsInput, Provenance, type Routine, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
+import { type Block, BlockType, type LocalDate, type Person, Placement, type PlaceSessionsInput, type PlaceSessionsOutput, Provenance, type Routine, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
 import { nameOf } from "../rules/day.ts";
 import { allowedSessionGaps, chooseSessions, daysLeft, missingWords, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
 import type { Runtime } from "../runtime.ts";
@@ -11,12 +11,24 @@ import { gatherFacts } from "./gather.ts";
 
 export type WeekPlacement = { routine: Routine; placed: SessionSlot[]; missing: number };
 
+/** How often a placing that clashed with another one meanwhile reads the week again and places afresh. */
+const PLACE_TRIES = 3;
+
 /**
  * RTN-3: this week's sessions, from `now` to Sunday, for each of `routines` that has none yet, in the
  * order given; one owner's sessions never overlap. `write` keeps them (the timer's or the job's own
- * door); `toldInChat` when the reply says what had no room. Returns what was placed now.
+ * door); `toldInChat` when the reply says what had no room. Returns what was written now: a routine
+ * another placing got to first is left out, and one that clashed with it is placed afresh.
  */
-export async function placeWeek(rt: Runtime, routines: readonly Routine[], now: Date, toldInChat: boolean, write: (input: PlaceSessionsInput) => Promise<RoutineSession[]>): Promise<WeekPlacement[]> {
+export async function placeWeek(rt: Runtime, routines: readonly Routine[], now: Date, toldInChat: boolean, write: (input: PlaceSessionsInput) => Promise<PlaceSessionsOutput>): Promise<WeekPlacement[]> {
+  for (let tries = 0; tries < PLACE_TRIES; tries++) {
+    const placed = await placeOnce(rt, routines, now, toldInChat, write);
+    if (placed !== null) return placed;
+  }
+  throw new Error("RTN-3: the week's sessions kept clashing with another placing");
+}
+
+async function placeOnce(rt: Runtime, routines: readonly Routine[], now: Date, toldInChat: boolean, write: (input: PlaceSessionsInput) => Promise<PlaceSessionsOutput>): Promise<WeekPlacement[] | null> {
   const api = rt.system("planner");
   const today = localDate(now, rt.timeZone);
   const week = weekOf(today);
@@ -28,22 +40,29 @@ export async function placeWeek(rt: Runtime, routines: readonly Routine[], now: 
   const facts = await gatherFacts(rt, today, dates.length);
   const taken = existing.filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null).map((s) => ({ owner: s.owner, startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" }));
   const quiet = new Map<string, Quiet>();
-  const placements: WeekPlacement[] = [];
+  const chosen: { routine: Routine; placed: SessionSlot[]; missing: number }[] = [];
   for (const routine of todo) {
     const settings = quiet.get(routine.owner) ?? (await api.household.personSettings({ person: routine.owner }));
     quiet.set(routine.owner, settings);
     const gaps = allowedSessionGaps(facts, routine, settings, dates, now, taken.filter((t) => t.owner === routine.owner));
-    const { chosen, missing } = chooseSessions(gaps, routine.timesPerWeek, rt.timeZone);
-    taken.push(...chosen.map((c) => ({ owner: routine.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
-    placements.push({ routine, placed: chosen, missing });
+    const choice = chooseSessions(gaps, routine.timesPerWeek, rt.timeZone);
+    taken.push(...choice.chosen.map((c) => ({ owner: routine.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
+    chosen.push({ routine, placed: choice.chosen, missing: choice.missing });
   }
-  await write({
+  const written = await write({
     week,
-    placed: placements.flatMap((p) => p.placed.map((s) => ({ routine: p.routine.id, startsAt: s.startsAt, endsAt: s.endsAt }))),
-    unplaced: placements.filter((p) => p.missing > 0).map((p) => ({ routine: p.routine.id, count: p.missing })),
+    placed: chosen.flatMap((p) => p.placed.map((x) => ({ routine: p.routine.id, startsAt: x.startsAt, endsAt: x.endsAt }))),
+    unplaced: chosen.filter((p) => p.missing > 0).map((p) => ({ routine: p.routine.id, count: p.missing })),
     toldInChat,
   });
-  return placements;
+  if (written.clashed) return null;
+  // What was stored, not what was worked out: a routine another placing got to first isn't in it.
+  return todo.flatMap((routine) => {
+    const mine = written.sessions.filter((x) => x.routine === routine.id);
+    if (mine.length === 0) return [];
+    const placed = mine.flatMap((x) => (x.status === RoutineSessionStatus.placed && x.startsAt !== null && x.endsAt !== null ? [{ date: localDate(new Date(x.startsAt), rt.timeZone), startsAt: x.startsAt, endsAt: x.endsAt }] : []));
+    return [{ routine, placed, missing: mine.length - placed.length }];
+  });
 }
 
 const andList = (xs: readonly string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1) ?? ""}`);
@@ -75,12 +94,15 @@ export function sessionWeeks(from: LocalDate, to: LocalDate): { from: LocalDate;
 const MINUTE = 60_000;
 
 /**
- * RTN-3: a day's routine sessions, as events at their time. On Today, also what had no room this week,
- * once: on the day the morning's placing found it (a save in the chat said so in its reply instead).
+ * RTN-3: a day's routine sessions, as events at their time; none on a slow, sick or away day (`dayOff`),
+ * even one placed before the day became one. On Today, also what had no room this week, said once and
+ * only to `person` whose routine it is: on the day the morning's placing found it (a save in the chat
+ * said so in its reply instead).
  */
-export function sessionBlocks(sessions: readonly RoutineSession[], date: LocalDate, today: LocalDate, people: readonly Person[], timeZone: string): Block[] {
+export function sessionBlocks(sessions: readonly RoutineSession[], day: { date: LocalDate; today: LocalDate; dayOff: boolean }, people: readonly Person[], person: string, timeZone: string): Block[] {
+  const { date, today } = day;
   const placed: Block[] = sessions
-    .filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date)
+    .filter((s) => !day.dayOff && s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date)
     .map((s) => {
       const minutes = Math.round((new Date(s.endsAt ?? "").getTime() - new Date(s.startsAt ?? "").getTime()) / MINUTE);
       return {
@@ -97,7 +119,7 @@ export function sessionBlocks(sessions: readonly RoutineSession[], date: LocalDa
       };
     });
   if (date !== today) return placed;
-  const unplaced = sessions.filter((s) => s.status === RoutineSessionStatus.unplaced && !s.toldInChat && localDate(new Date(s.decidedAt), timeZone) === today);
+  const unplaced = sessions.filter((s) => s.status === RoutineSessionStatus.unplaced && s.owner === person && !s.toldInChat && localDate(new Date(s.decidedAt), timeZone) === today);
   const notices: Block[] = [...new Set(unplaced.map((s) => s.routine))].flatMap((routine) => {
     const mine = unplaced.filter((s) => s.routine === routine);
     const first = mine[0];

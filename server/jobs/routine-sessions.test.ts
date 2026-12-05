@@ -1,7 +1,8 @@
-import { ActorKind, BlockType, ModeKind, RoutineSessionStatus, TimerKind } from "@household/contracts";
+import { ActorKind, BlockType, ModeKind, type PlaceSessionsInput, type Routine, RoutineSessionStatus, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { gatherFacts } from "../planner/gather.ts";
+import { placeWeek } from "../planner/sessions.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
 import { atLocal, localDate } from "../time.ts";
 import { screenView } from "../views/screen.ts";
@@ -22,6 +23,9 @@ afterAll(async () => h.close());
 const replyTo = async (a: { messageId: string }) => (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
 const said = async (text: string, person = "tom") => replyTo(await h.sayAndWait(text, { person }));
 const sessions = async (week: string) => h.rt.system("t").backlog.routineSessions({ from: week, to: week });
+const tom = () => h.rt.as({ kind: ActorKind.person, person: "tom" });
+let routines: Routine[] = [];
+const onSunday = async () => (await weekView(h.rt, "tom")).days.find((d) => d.date === "2026-11-15")?.blocks.filter((b) => b.id.startsWith("routine-session:")) ?? [];
 
 describe("RTN-3: each week, a routine's sessions are placed in its owner's free time", () => {
   test("[RTN-3] saying yes places this week's sessions at once, and the reply says when", async () => {
@@ -60,7 +64,8 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
 
   test("[RTN-3] on Monday morning the timer places the new week; what has no room shows on Today once, that day only", async () => {
     // Tom is away from Monday to Saturday next week, so only Sunday has room.
-    await h.rt.as({ kind: ActorKind.person, person: "tom" }).household.setMode({ mode: ModeKind.away, startsAt: atLocal(NEXT_MON, 0, 0, TZ).toISOString(), endsAt: atLocal("2026-11-15", 0, 0, TZ).toISOString() });
+    routines = await h.rt.system("t").backlog.activeRoutines();
+    await tom().household.setMode({ mode: ModeKind.away, startsAt: atLocal(NEXT_MON, 0, 0, TZ).toISOString(), endsAt: atLocal("2026-11-15", 0, 0, TZ).toISOString() });
     h.ports.clock.set(atLocal(NEXT_MON, 5, 30, TZ).toISOString());
     await waitForJob((await acceptTimer(h.rt, TimerKind.morningPlan, atLocal(NEXT_MON, 5, 30, TZ))).jobId);
     const next = await sessions(NEXT_MON);
@@ -80,7 +85,46 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
       ["No room for Bike rides this week", "2 sessions of Tom's routine aren't on this week."],
       ["No room for Guitar practice this week", "6 sessions of Tom's routine aren't on this week."],
     ]);
+    // Said only to Tom, whose routines they are.
+    expect((await screenView(h.rt, "priya", NEXT_MON)).blocks.filter((b) => b.id.startsWith("routine-unplaced:"))).toEqual([]);
     h.ports.clock.set(atLocal("2026-11-10", 9, 0, TZ).toISOString());
     expect((await screenView(h.rt, "tom", "2026-11-10")).blocks.filter((b) => b.id.startsWith("routine-unplaced:"))).toEqual([]);
+  });
+
+  test("[RTN-3] a day that becomes slow, sick or away after its sessions were placed shows none of them", async () => {
+    expect(await onSunday()).toHaveLength(2);
+    await tom().household.setMode({ mode: ModeKind.sick, startsAt: atLocal("2026-11-15", 0, 0, TZ).toISOString(), endsAt: atLocal("2026-11-16", 0, 0, TZ).toISOString() });
+    expect(await onSunday()).toEqual([]);
+  });
+
+  test("[RTN-3] two placings at once place a routine's week once, and one that would land on top of another's sessions is turned back", async () => {
+    const week = "2026-11-16";
+    h.ports.clock.set(atLocal(week, 5, 0, TZ).toISOString());
+    const api = h.rt.system("t");
+    const [bike, guitar] = ["Bike rides", "Guitar practice"].map((t) => routines.find((r) => r.title === t));
+    if (bike === undefined || guitar === undefined) throw new Error("routines missing");
+    const write = (input: PlaceSessionsInput) => api.backlog.placeSessions(input);
+    const both = await Promise.all([placeWeek(h.rt, [bike], h.ports.clock.now(), false, write), placeWeek(h.rt, [bike], h.ports.clock.now(), false, write)]);
+    const bikes = (await sessions(week)).filter((s) => s.routine === bike.id);
+    expect(bikes).toHaveLength(3);
+    expect(both.flat().flatMap((p) => p.placed)).toHaveLength(3);
+    const first = bikes[0];
+    if (first?.startsAt === null || first?.startsAt === undefined || first.endsAt === null) throw new Error("no bike session");
+    expect(await write({ week, placed: [{ routine: guitar.id, startsAt: first.startsAt, endsAt: first.endsAt }], unplaced: [], toldInChat: false })).toEqual({ sessions: [], clashed: true });
+    expect((await sessions(week)).filter((s) => s.routine === guitar.id)).toEqual([]);
+  });
+
+  test("[RTN-3][PRV-1] placing takes only a Monday's week, times inside it, no more than the routine's times a week, and a job only for its own person", async () => {
+    const week = "2026-11-23";
+    const guitar = routines.find((r) => r.title === "Guitar practice");
+    if (guitar === undefined) throw new Error("routines missing");
+    const api = h.rt.system("t");
+    const slot = { routine: guitar.id, startsAt: atLocal(week, 18, 0, TZ).toISOString(), endsAt: atLocal(week, 18, 30, TZ).toISOString() };
+    await expect(api.backlog.placeSessions({ week: "2026-11-24", placed: [slot], unplaced: [], toldInChat: false })).rejects.toThrow(/starts on a Monday/);
+    await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, startsAt: atLocal("2026-12-07", 18, 0, TZ).toISOString(), endsAt: atLocal("2026-12-07", 19, 0, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/inside its week/);
+    await expect(api.backlog.placeSessions({ week, placed: [slot], unplaced: [{ routine: guitar.id, count: 7 }], toldInChat: false })).rejects.toThrow(/times a week/);
+    const forPriya = h.rt.as({ kind: ActorKind.agent, job: "j1", onBehalfOf: "priya", message: "m1" });
+    await expect(forPriya.backlog.placeOwnSessions({ week, placed: [slot], unplaced: [], toldInChat: true })).rejects.toThrow(/PRV-1/);
+    expect(await sessions(week)).toEqual([]);
   });
 });

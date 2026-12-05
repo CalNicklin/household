@@ -389,8 +389,14 @@ export function houseTools(scope: JobScope) {
       const saved = await api.backlog.saveRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });
       // RTN-3: this week's sessions are placed at once, and the reply says when (and what had no room, once).
       const now = scope.rt.ports.clock.now();
-      const placed = await placeWeek(scope.rt, saved, now, true, (input) => api.backlog.placeOwnSessions(input));
-      const when = placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`;
+      // A placing that fails (a calendar outage) leaves them saved, and the next morning's timer places them.
+      const when = await placeWeek(scope.rt, saved, now, true, (input) => api.backlog.placeOwnSessions(input)).then(
+        (placed) => (placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`),
+        (error: unknown) => {
+          console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));
+          return ` I couldn't find ${saved.length === 1 ? "it" : "them"} a place in your week just now; I'll try again first thing tomorrow.`;
+        },
+      );
       return { saved: saved.length, ids: saved.map((r) => r.id), say: `Saved as your routine${saved.length === 1 ? "" : "s"}: ${routineTitles(saved)}.${when}` };
     }),
   });

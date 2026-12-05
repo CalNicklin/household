@@ -4,8 +4,9 @@ import type { Runtime } from "../runtime.ts";
 import { pencilBlocks, type Pencilled, pencilledItems, pencilWindow } from "../planner/pencil.ts";
 import { sessionBlocks, sessionWeeks, withSessions } from "../planner/sessions.ts";
 import { remindersFor } from "../planner/gather.ts";
+import { modeOn } from "../rules/day.ts";
 import { reminderSection } from "../rules/remind.ts";
-import { localDate } from "../time.ts";
+import { addLocalDays, localDate, startOfLocalDay } from "../time.ts";
 
 const CLOSING: ReadonlySet<string> = new Set<string>([ActionKind.done, ActionKind.notToday, ActionKind.snooze, ActionKind.handOver, ActionKind.accept, ActionKind.answer, ActionKind.notHelpful]);
 
@@ -52,7 +53,7 @@ export async function pencilledFrom(rt: Runtime, today: LocalDate): Promise<Penc
  * The home screen (HOME-7): the server's ordered blocks for today, as last planned, with responses
  * applied. No model call is needed to read it (Platform: "the morning screen never needs the AI").
  */
-export async function screenView(rt: Runtime, _person: string, date: LocalDate, planToday?: (build: string | null) => Promise<unknown>): Promise<ScreenView> {
+export async function screenView(rt: Runtime, person: string, date: LocalDate, planToday?: (build: string | null) => Promise<unknown>): Promise<ScreenView> {
   const api = rt.system("views");
   const plan = await api.plans.latest({ date });
   const build = plannerBuildId();
@@ -69,7 +70,9 @@ export async function screenView(rt: Runtime, _person: string, date: LocalDate, 
   const shown = openReminderBlocks(plan?.blocks ?? [], await remindersFor(rt, date), date, now, rt.timeZone);
   const people = await api.household.people();
   // RTN-3: the day's routine sessions show with what was pencilled in.
-  const sessions = sessionBlocks(await api.backlog.routineSessions(sessionWeeks(date, date)), date, today, people, rt.timeZone);
+  // RTN-3: none on a slow, sick or away day, even one placed before the day became one.
+  const dayOff = modeOn({ modes: await api.household.modesBetween({ from: startOfLocalDay(date, rt.timeZone).toISOString(), to: startOfLocalDay(addLocalDays(date, 1), rt.timeZone).toISOString() }), timeZone: rt.timeZone }, date, now) !== null;
+  const sessions = sessionBlocks(await api.backlog.routineSessions(sessionWeeks(date, date)), { date, today, dayOff }, people, person, rt.timeZone);
   const pencils = pencilBlocks(await pencilledFrom(rt, today), date, today, people);
   return {
     date,

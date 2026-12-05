@@ -1,8 +1,8 @@
 /** Router inputs (CODE-5). Outputs are the records in domain.ts and blocks.ts. */
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
-import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
+import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zTelegramUserId } from "./domain.ts";
+import { LongTool, RoutineTimesPerWeek, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
 
@@ -66,11 +66,19 @@ export const zPendingRoutinesInput = z.object({ owner: z.string(), since: zIsoDa
  */
 export const zPlaceSessionsInput = z.object({
   week: zLocalDate,
-  placed: z.array(z.object({ routine: z.string(), startsAt: zIsoDateTime, endsAt: zIsoDateTime })),
-  unplaced: z.array(z.object({ routine: z.string(), count: z.number().int().min(1) })),
+  // limit: sessionsPlacedAtOnce
+  placed: z.array(z.object({ routine: z.string(), startsAt: zIsoDateTime, endsAt: zIsoDateTime })).max(Limits.sessionsPlacedAtOnce.value),
+  // limit: sessionsPlacedAtOnce
+  unplaced: z.array(z.object({ routine: z.string(), count: z.number().int().min(1).max(RoutineTimesPerWeek.max) })).max(Limits.sessionsPlacedAtOnce.value),
   toldInChat: z.boolean(),
 });
 export type PlaceSessionsInput = z.infer<typeof zPlaceSessionsInput>;
+/**
+ * RTN-3: the sessions written, or `clashed` (and nothing written) when another placing wrote one of the
+ * same person's sessions on top of these meanwhile: the caller reads the week again and places afresh.
+ */
+export const zPlaceSessionsOutput = z.object({ sessions: z.array(zRoutineSession), clashed: z.boolean() });
+export type PlaceSessionsOutput = z.infer<typeof zPlaceSessionsOutput>;
 export const zPersonExport = z.record(z.string(), z.unknown());
 
 export const zResolveIdentityInput = z.object({ channel: zChannel, address: z.string() });

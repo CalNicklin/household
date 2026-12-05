@@ -136,8 +136,9 @@ async function basketSummary(jobId: string, today: LocalDate): Promise<void> {
 }
 
 /**
- * RTN-3: each morning, every saved routine without sessions this week gets them: on Monday that is the
- * whole week, and on another day a routine the week's placing missed. What had no room shows on Today.
+ * RTN-3: each morning (and when a missed morning is caught up), every saved routine without sessions
+ * this week gets them: on Monday that is the whole week, and on another day a routine the week's
+ * placing missed. What had no room shows on Today.
  */
 async function placeRoutines(): Promise<void> {
   const rt = jobRuntime();
@@ -186,6 +187,8 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
       break;
     case TimerKind.catchUpPlan:
       // HOU-149: someone looked and today had no plan. Plan today only; rule nudges keep to their own timers.
+      // RTN-3: a missed morning timer also missed placing the week's routines, so place them now.
+      await placeRoutines();
       await plan(jobId, today, totals, "timer:catch-up-plan");
       break;
     case TimerKind.bins:
