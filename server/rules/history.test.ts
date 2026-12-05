@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { chatHistory } from "./history.ts";
+import { ActionKind } from "@household/contracts";
+import { chatHistory, notKept, shownInChat } from "./history.ts";
 
 const day = [
   { id: "m1", said: "Schedule bike rides twice a week", reply: "Here's what I understood: Bike ride, twice a week. Shall I save it?" },
   { id: "m2", said: "No three times not 2!!!", reply: "Which routine should be three times a week?" },
   { id: "m3", said: "Bike!!!", reply: null },
 ];
+
+const tap = (action: ActionKind, toolCalls: { tool: string; input: unknown }[] = []) => ({ tap: true, action, job: { toolCalls } });
 
 const long = (id: string) => ({ id, said: "x".repeat(40), reply: "y".repeat(40) });
 
@@ -42,5 +45,23 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
       { role: "user", text: "milk\n\nand eggs" },
       { role: "assistant", text: "Both on the list.\n\nMoved to Friday." },
     ]);
+  });
+
+  test("[MOM-10] with messages not kept (PRV-5), the house's replies still reach the model, after a stand-in for what was said", () => {
+    expect(chatHistory([{ id: "a", said: notKept, reply: "Which routine should be three times a week?" }, { id: "now", said: notKept, reply: null }], "now", 10_000)).toEqual([
+      { role: "user", text: notKept },
+      { role: "assistant", text: "Which routine should be three times a week?" },
+    ]);
+  });
+
+  test("[MOM-10] the model reads the taps the chat shows and no others", () => {
+    expect(shownInChat({ tap: false, action: null, job: null })).toBe(true);
+    expect(shownInChat(tap(ActionKind.accept))).toBe(true);
+    expect(shownInChat(tap(ActionKind.retime))).toBe(true);
+    expect(shownInChat(tap(ActionKind.cancel))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "backlog:b1" } }]))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "reminder:r1" } }]))).toBe(false);
+    expect(shownInChat(tap(ActionKind.notToday))).toBe(false);
+    expect(shownInChat(tap(ActionKind.snooze))).toBe(false);
   });
 });

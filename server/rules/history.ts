@@ -3,8 +3,14 @@ import { ActionKind } from "@household/contracts";
 /** MOM-10: one turn of the day's chat, as the model reads it. */
 export type ChatTurn = { role: "user" | "assistant"; text: string };
 
-/** What the history needs of each of today's exchanges: what was said (null for a tap or redacted) and the reply. */
+/** What the history needs of each of today's exchanges: what was said (null for a tap) and the reply. */
 export type SaidAndReply = { id: string; said: string | null; reply: string | null };
+
+/**
+ * MOM-10: stands in for something the person said that the house didn't keep (PRV-5, retention off),
+ * so the house's own replies, its questions included, still reach the model in order.
+ */
+export const notKept = "(The house doesn't keep what people say, so this message is gone.)";
 
 /** What the chat needs of an exchange to decide whether it shows. */
 export type ChatExchange = { tap: boolean; action: ActionKind | null; job: { toolCalls: readonly { tool: string; input: unknown }[] } | null };

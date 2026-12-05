@@ -12,6 +12,12 @@ beforeAll(async () => {
 afterAll(async () => h.close());
 afterEach(() => vi.restoreAllMocks());
 
+/** A minute passes between messages, so today's chat has one order (the test clock is frozen). */
+const say = async (text: string, opts: Parameters<TestHousehold["sayAndWait"]>[1]) => {
+  h.ports.clock.set(new Date(h.ports.clock.now().getTime() + 60_000));
+  return h.sayAndWait(text, opts);
+};
+
 const replyTo = async (a: { messageId: string }) => (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
 
 /** What the model was given for the last message the house answered with words. */
@@ -23,10 +29,10 @@ function lastSent(spy: { mock: { calls: unknown[][] } }): z.infer<typeof zSent> 
 
 describe("MOM-10: the app's chat works like a normal chatbot", () => {
   test("[MOM-10] the model reads everything said in the app today, the house's questions included, before the new message", async () => {
-    const first = await h.sayAndWait("what should I prioritise today?", { person: "tom" });
-    const second = await h.sayAndWait("what's happening today?", { person: "tom" });
+    const first = await say("what should I prioritise today?", { person: "tom" });
+    const second = await say("what's happening today?", { person: "tom" });
     const generate = vi.spyOn(Agent.prototype, "generate");
-    await h.sayAndWait("thanks!", { person: "tom" });
+    await say("thanks!", { person: "tom" });
     const sent = lastSent(generate);
     expect(sent.slice(0, -1)).toEqual([
       { role: "user", content: "what should I prioritise today?" },
@@ -40,10 +46,10 @@ describe("MOM-10: the app's chat works like a normal chatbot", () => {
   });
 
   test("[MOM-10] someone else's chat, and other channels, are never in it", async () => {
-    await h.sayAndWait("what's on for the kids today?", { person: "priya" });
-    await h.sayAndWait("we're out of bread", { person: "priya", channel: Channel.telegram });
+    await say("what's on for the kids today?", { person: "priya" });
+    await say("we're out of bread", { person: "priya", channel: Channel.telegram });
     const generate = vi.spyOn(Agent.prototype, "generate");
-    await h.sayAndWait("and tomorrow?", { person: "priya" });
+    await say("and tomorrow?", { person: "priya" });
     const said = lastSent(generate).map((m) => m.content);
     expect(said).toContain("what's on for the kids today?");
     expect(said.join(" ")).not.toMatch(/prioritise|out of bread/);
