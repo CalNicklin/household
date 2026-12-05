@@ -8,6 +8,7 @@ import { plannerBuildId } from "../build.ts";
 import { allRules } from "../rules/nudges.ts";
 import { dayPartOf } from "../agent/respond.ts";
 import { localDate, localHour } from "../time.ts";
+import { modelKeyOf } from "./model-key.ts";
 import { jobRuntime } from "./context.ts";
 import { planningSignals } from "./signals.ts";
 
@@ -33,7 +34,7 @@ async function planDayImpl(date: LocalDate, trigger: string, parentJob: string |
   );
   const choice = await DBOS.runStep(
     async () => {
-      const agent = new HouseAgent(jobScope(rt, parentJob ?? DBOS.workflowID ?? "plan", `plan:${date}`, null, Channel.timer));
+      const agent = new HouseAgent(jobScope(rt, parentJob ?? DBOS.workflowID ?? "plan", `plan:${date}`, null, Channel.timer), await modelKeyOf(rt));
       return agent.chooseBacklog(gathered.candidates);
     },
     { name: "choose-backlog" },

@@ -2,6 +2,9 @@ import {
   DeliveryChannel,
   DeliveryChannelLabel,
   type LearnedSentence,
+  ModelKeyCheck,
+  ModelKeySource,
+  type ModelKeyView,
   type Rule,
   Urgency,
   UrgencyLabel,
@@ -80,6 +83,55 @@ function HealthEntry() {
   );
 }
 
+const KEY_ANSWER: Record<ModelKeyCheck, { tone: "suggestion" | "alert"; text: string }> = {
+  [ModelKeyCheck.ok]: { tone: "suggestion", text: "Saved. The house uses it from the next message." },
+  [ModelKeyCheck.refused]: { tone: "alert", text: "The AI provider refused that key, so nothing changed. Check you copied all of it." },
+  [ModelKeyCheck.unreachable]: { tone: "alert", text: "Couldn't reach the AI provider to try that key, so nothing changed. Try again in a minute." },
+};
+
+const keyLine = (key: ModelKeyView) =>
+  key.source === ModelKeySource.server
+    ? "Using the key set on the server."
+    : `Using the key ending ${key.last4 ?? "????"}${key.changedBy === null ? "" : `, put in by ${key.changedBy}`}${key.changedAt === null ? "" : ` on ${new Date(key.changedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`}.`;
+
+/** PLT-12: replace the house's AI provider key from here, with no server access. It is never shown again. */
+function ModelKey({ modelKey }: { modelKey: ModelKeyView }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const [key, setKey] = useState("");
+  const save = useMutation(
+    trpc.setModelKey.mutationOptions({
+      onSuccess: async () => {
+        setKey("");
+        await queryClient.invalidateQueries();
+      },
+    }),
+  );
+  const answer = save.data === undefined ? null : KEY_ANSWER[save.data.result];
+  return (
+    <Section label="The house's AI key">
+      <Card>
+        <Text>{keyLine(modelKey)}</Text>
+        {modelKey.canChange ? (
+          <Form label="Replace the house's AI key" onSubmit={() => save.mutate({ key })}>
+            <Field label="New key" hint="From console.anthropic.com. It's tried first, kept encrypted and never shown again">
+              <TextInput label="New key" type="password" value={key} onChange={setKey} autoComplete="off" name="model-key" />
+            </Field>
+            <Button type="submit" variant="primary" disabled={key.trim().length < 8 || save.isPending}>
+              {save.isPending ? "Trying it…" : "Try and save"}
+            </Button>
+            {answer === null ? null : <Text tone={answer.tone}>{answer.text}</Text>}
+          </Form>
+        ) : (
+          <Text tone="muted" small>
+            Only an adult can change it.
+          </Text>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
 export function SettingsScreen() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -128,6 +180,7 @@ export function SettingsScreen() {
               ))}
             </Card>
           </Section>
+          <ModelKey modelKey={data.modelKey} />
           <Section label="Privacy">
             <Card>
               <Field label="Keep messages for 30 days" hint="To fix problems. Turn off and nothing is kept">

@@ -22,7 +22,7 @@ import {
   zWellbeingIdea,
   zWellbeingScore,
 } from "./domain.ts";
-import { zExchangeState, zPhotoMediaType } from "./enums.ts";
+import { zExchangeState, zModelKeySource, zPhotoMediaType } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zIsoDateTime, zLocalDate } from "./message.ts";
 
@@ -66,6 +66,17 @@ export type ShopView = z.infer<typeof zShopView>;
 export const zListsView = z.array(zList);
 export type ListsView = z.infer<typeof zListsView>;
 
+/** PLT-12: the house's AI provider key as Settings shows it: never the key, only where it comes from and its last four. */
+export const zModelKeyView = z.object({
+  source: zModelKeySource,
+  last4: z.string().nullable(),
+  changedAt: zIsoDateTime.nullable(),
+  changedBy: z.string().nullable(),
+  /** Only an adult can replace it. */
+  canChange: z.boolean(),
+});
+export type ModelKeyView = z.infer<typeof zModelKeyView>;
+
 export const zSettingsView = z.object({
   me: zPersonSettings,
   household: zHouseholdSettings,
@@ -74,6 +85,7 @@ export const zSettingsView = z.object({
   wellbeing: z.object({ enabled: z.boolean(), recent: z.array(zWellbeingScore) }),
   ideas: z.array(zWellbeingIdea),
   rules: z.array(zRule),
+  modelKey: zModelKeyView,
 });
 export type SettingsView = z.infer<typeof zSettingsView>;
 

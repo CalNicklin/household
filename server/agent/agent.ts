@@ -53,10 +53,11 @@ export class HouseAgent {
   readonly #agent: Agent;
   readonly #model: string;
 
-  constructor(scope: JobScope) {
+  /** `apiKey`: the AI provider key set in the app (PLT-12), or null for the server's own. */
+  constructor(scope: JobScope, apiKey: string | null = null) {
     this.#scope = scope;
     this.#model = scope.rt.env.MODEL_ID;
-    this.#agent = new Agent({ id: "house", name: "house", instructions: cachedInstructions(INSTRUCTIONS), model: languageModel(scope.rt.env), tools: houseTools(scope) });
+    this.#agent = new Agent({ id: "house", name: "house", instructions: cachedInstructions(INSTRUCTIONS), model: languageModel(scope.rt.env, apiKey), tools: houseTools(scope) });
   }
 
   /** A message in words: the model decides which tools to call and words the reply. */

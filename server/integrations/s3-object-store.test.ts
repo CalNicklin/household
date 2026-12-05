@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeServer } from "./fake-http.ts";
-import { decrypt, encrypt, FsObjectStore, S3ObjectStore } from "./s3-object-store.ts";
+import { decrypt, encrypt } from "../db/seal.ts";
+import { FsObjectStore, S3ObjectStore } from "./s3-object-store.ts";
 
 const KEY = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 const PLAINTEXT = new TextEncoder().encode("Screenshot of the Ocado basket: Oatly Barista 1L");

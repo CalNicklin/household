@@ -3,6 +3,7 @@ import {
   Channel,
   type Mode,
   ModeKind,
+  type ModelKeyStatus,
   PersonRole,
   type PersonSettings,
   zDateRangeInput,
@@ -11,6 +12,7 @@ import {
   zIdInput,
   zLoginInput,
   zMode,
+  zModelKeyStatus,
   zNurseryEvent,
   zNurseryEventInput,
   zNurseryTerm,
@@ -28,6 +30,7 @@ import {
   zSitter,
   zSitterBooking,
   zSitterBookingInput,
+  zStoreModelKeyInput,
   zWellbeingIdea,
   zWellbeingIdeaInput,
 } from "@household/contracts";
@@ -64,6 +67,8 @@ const toSettings = (r: typeof schema.personSettings.$inferSelect): PersonSetting
   wellbeingEnabled: r.wellbeingEnabled,
   healthInScore: r.healthInScore,
 });
+
+const toModelKeyStatus = (r: typeof schema.modelKeys.$inferSelect): ModelKeyStatus => ({ last4: r.last4, changedAt: iso(r.changedAt), changedBy: r.changedBy ?? "" });
 
 export function householdRouter(db: HouseholdDb) {
   return router({
@@ -236,6 +241,33 @@ export function householdRouter(db: HouseholdDb) {
       await db.delete(schema.wellbeingIdeas).where(eq(schema.wellbeingIdeas.id, input.id));
     }),
 
+    /** PLT-12: when the key set in the app was last changed, and by whom. Never the key. */
+    modelKeyStatus: readProcedure.output(zModelKeyStatus.nullable()).query(async () => {
+      const row = await db.query.modelKeys.findFirst();
+      return row === undefined ? null : toModelKeyStatus(row);
+    }),
+    /** PLT-12: the sealed key, for the job that opens it with the server's storage key. Only the system reads it. */
+    sealedModelKey: systemProcedure.output(z.string().nullable()).query(async () => (await db.query.modelKeys.findFirst())?.sealed ?? null),
+    /** PLT-12: an adult replaces the house's AI provider key. It arrives sealed; this domain never sees it in plain text. */
+    storeModelKey: personProcedure
+      .input(zStoreModelKeyInput)
+      .output(zModelKeyStatus)
+      .mutation(async ({ ctx, input }) => {
+        const person = await db.query.people.findFirst({ where: eq(schema.people.id, ctx.actor.person) });
+        if (person?.role !== PersonRole.adult) forbid("PLT-12: only an adult can change the house's AI key");
+        const house = await db.query.settings.findFirst();
+        if (house === undefined) throw new Error("household not seeded");
+        const row = { household: house.household, sealed: input.sealed, last4: input.last4, changedBy: person.id, changedAt: ctx.now };
+        const [saved] = await db
+          .insert(schema.modelKeys)
+          .values(row)
+          .onConflictDoUpdate({ target: schema.modelKeys.household, set: { sealed: row.sealed, last4: row.last4, changedBy: row.changedBy, changedAt: row.changedAt } })
+          .returning();
+        if (saved === undefined) throw new Error("model key not saved");
+        ctx.publish("settings");
+        return toModelKeyStatus(saved);
+      }),
+
     tagHints: readProcedure.output(z.array(z.object({ word: z.string(), tag: z.string() }))).query(async () => db.select({ word: schema.tagHints.word, tag: schema.tagHints.tag }).from(schema.tagHints)),
 
     exportPerson: systemProcedure.input(zPersonInput).query(async ({ input }) => ({
@@ -245,6 +277,8 @@ export function householdRouter(db: HouseholdDb) {
       modes: (await db.select().from(schema.modes).where(eq(schema.modes.setBy, input.person))).map(toMode),
       rules: await db.select().from(schema.rules).where(eq(schema.rules.createdBy, input.person)),
       wellbeingIdeas: await db.select().from(schema.wellbeingIdeas).where(eq(schema.wellbeingIdeas.createdBy, input.person)),
+      // PLT-12: that they changed the house's AI key, and when; never the key itself.
+      modelKeyChanges: (await db.select().from(schema.modelKeys).where(eq(schema.modelKeys.changedBy, input.person))).map(toModelKeyStatus),
     })),
     /** PRV-7: forget a person's own records; the person row itself stays so the house still works. */
     deletePerson: systemProcedure.input(zPersonInput).mutation(async ({ ctx, input }) => {
@@ -255,6 +289,8 @@ export function householdRouter(db: HouseholdDb) {
       const ruleIds = (await db.select({ id: schema.rules.id }).from(schema.rules).where(eq(schema.rules.createdBy, input.person))).map((r) => r.id);
       if (ruleIds.length > 0) await db.delete(schema.rules).where(inArray(schema.rules.id, ruleIds));
       await db.update(schema.nurseryEvents).set({ coveredBy: null }).where(eq(schema.nurseryEvents.coveredBy, input.person));
+      // PLT-12: the house keeps its AI key; only who changed it is forgotten.
+      await db.update(schema.modelKeys).set({ changedBy: null }).where(eq(schema.modelKeys.changedBy, input.person));
     }),
   });
 }

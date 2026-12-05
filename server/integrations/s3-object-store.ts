@@ -1,35 +1,8 @@
 import { CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, NoSuchKey, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { decrypt, encrypt, parseKey } from "../db/seal.ts";
 import type { ObjectStore } from "../ports.ts";
-
-const IV_BYTES = 12;
-const TAG_BYTES = 16;
-
-function parseKey(hex: string): Buffer {
-  const key = Buffer.from(hex, "hex");
-  if (key.length !== 32) throw new Error("storage key must be 32 bytes of hex (AES-256)");
-  return key;
-}
-
-/** PLT-7: AES-256-GCM before anything leaves the process. Layout: [12-byte IV][ciphertext][16-byte tag]. */
-export function encrypt(key: Buffer, plaintext: Uint8Array): Uint8Array {
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const body = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return new Uint8Array(Buffer.concat([iv, body, cipher.getAuthTag()]));
-}
-
-export function decrypt(key: Buffer, sealed: Uint8Array): Uint8Array {
-  const buf = Buffer.from(sealed);
-  if (buf.length < IV_BYTES + TAG_BYTES) throw new Error("stored object is too short to be encrypted");
-  const iv = buf.subarray(0, IV_BYTES);
-  const tag = buf.subarray(buf.length - TAG_BYTES);
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  return new Uint8Array(Buffer.concat([decipher.update(buf.subarray(IV_BYTES, buf.length - TAG_BYTES)), decipher.final()]));
-}
 
 export type S3ObjectStoreOptions = {
   endpoint: string;

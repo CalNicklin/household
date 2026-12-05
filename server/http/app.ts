@@ -7,6 +7,7 @@ import path from "node:path";
 import { type Adapter, type HttpEnv } from "../adapters/registry.ts";
 import { buildId } from "../build.ts";
 import { acceptTimer } from "../coordinator/accept.ts";
+import { checkModelKey } from "../jobs/model-key.ts";
 import type { Runtime } from "../runtime.ts";
 import { localDate } from "../time.ts";
 import { viewsRouter } from "../views/router.ts";
@@ -31,6 +32,7 @@ export function createApp(rt: Runtime, adapters: Adapter[], extra?: (app: Hono<H
       if (build === null) return acceptTimer(rt, TimerKind.catchUpPlan, startOfHour(now));
       return acceptTimer(rt, TimerKind.catchUpPlan, now, `timer:${TimerKind.catchUpPlan}:${localDate(now, rt.timeZone)}:build:${build}`);
     },
+    checkModelKey: (key) => checkModelKey(rt, key),
   });
 
   app.get("/healthz", (c) => c.text("ok"));

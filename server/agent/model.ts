@@ -1,7 +1,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
-import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { ModelProvider } from "@household/contracts";
+import { APICallError, type LanguageModelV4 } from "@ai-sdk/provider";
+import { Limits, ModelKeyCheck, ModelProvider } from "@household/contracts";
 import type { Env } from "../env.ts";
 import { practiceModel } from "./practice-model.ts";
 
@@ -9,14 +9,41 @@ import { practiceModel } from "./practice-model.ts";
  * PLT-9 / CODE-12: the provider is a setting. Every model is an AI SDK model; this is the only
  * file that names a provider, and swapping one changes no application code.
  */
-export function languageModel(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">): LanguageModelV4 {
+export function languageModel(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string | null = null): LanguageModelV4 {
+  // PLT-12: a key set in the app wins over the server's own (read from the environment by the provider).
+  const key = apiKey === null ? {} : { apiKey };
   switch (env.MODEL_PROVIDER) {
     case ModelProvider.practice:
-      return practiceModel(env.MODEL_ID);
+      return practiceModel(env.MODEL_ID, apiKey);
     case ModelProvider.anthropic:
-      return createAnthropic()(env.MODEL_ID);
+      return createAnthropic(key)(env.MODEL_ID);
     case ModelProvider.openai:
-      return createOpenAI()(env.MODEL_ID);
+      return createOpenAI(key)(env.MODEL_ID);
+  }
+}
+
+/** PLT-12: the provider refused the key (401 or 403), however deep the agent framework wrapped the error. */
+export function isKeyRefused(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; e !== null && e !== undefined && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    if (APICallError.isInstance(e) && (e.statusCode === 401 || e.statusCode === 403)) return true;
+  }
+  return false;
+}
+
+/**
+ * PLT-12: try a key before the house keeps it: ask the configured model for one token. A refusal is
+ * the provider saying no; anything else that fails (network, outage) means it couldn't be checked.
+ */
+export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string): Promise<ModelKeyCheck> {
+  try {
+    await languageModel(env, apiKey).doGenerate({
+      prompt: [{ role: "user", content: [{ type: "text", text: "Say ok." }] }],
+      // limit: modelKeyCheckTokens
+      maxOutputTokens: Limits.modelKeyCheckTokens.value,
+    });
+    return ModelKeyCheck.ok;
+  } catch (error) {
+    return isKeyRefused(error) ? ModelKeyCheck.refused : ModelKeyCheck.unreachable;
   }
 }
 
