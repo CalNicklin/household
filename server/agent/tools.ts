@@ -2,6 +2,7 @@ import { createTool } from "@mastra/core/tools";
 import { ActionKind, type BacklogTag, Channel, Limits, ListWriteOutcome, LongTool, type ModeKind as Mode, ModeKind, ModeLabel, Urgency, zActionKind, zBacklogTag } from "@household/contracts";
 import { z } from "zod";
 import { gatherFacts, oneThingCandidates } from "../planner/gather.ts";
+import { placedWords, placeWeek } from "../planner/sessions.ts";
 import { inQuietHours } from "../rules/budget.ts";
 import { adultsOf, contextLine, eventsOn } from "../rules/day.ts";
 import { parseOrder } from "../rules/orders.ts";
@@ -386,7 +387,17 @@ export function houseTools(scope: JobScope) {
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { saved: 0, say: NOTHING_WAITING };
       const saved = await api.backlog.saveRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });
-      return { saved: saved.length, ids: saved.map((r) => r.id), say: `Saved as your routine${saved.length === 1 ? "" : "s"}: ${routineTitles(saved)}.` };
+      // RTN-3: this week's sessions are placed at once, and the reply says when (and what had no room, once).
+      const now = scope.rt.ports.clock.now();
+      // A placing that fails (a calendar outage) leaves them saved, and the next morning's timer places them.
+      const when = await placeWeek(scope.rt, saved, now, true, (input) => api.backlog.placeOwnSessions(input)).then(
+        (placed) => (placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`),
+        (error: unknown) => {
+          console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));
+          return ` I couldn't find ${saved.length === 1 ? "it" : "them"} a place in your week just now; I'll try again first thing tomorrow.`;
+        },
+      );
+      return { saved: saved.length, ids: saved.map((r) => r.id), say: `Saved as your routine${saved.length === 1 ? "" : "s"}: ${routineTitles(saved)}.${when}` };
     }),
   });
 

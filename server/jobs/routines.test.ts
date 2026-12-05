@@ -36,7 +36,8 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
   test("[RTN-1] a change said in the chat changes that part only; then 'yes' saves it", async () => {
     expect(await said("make it four times a week")).toBe("Changed: Guitar practice, 4 times a week, 30 min. Shall I save it, or is there anything to change?");
     expect(await said("evenings only")).toBe("Changed: Guitar practice, 4 times a week, 30 min, evenings. Shall I save it, or is there anything to change?");
-    expect(await said("yes")).toBe("Saved as your routine: Guitar practice.");
+    // RTN-3: saved, this week's sessions are placed at once, and the reply says when.
+    expect(await said("yes")).toBe("Saved as your routine: Guitar practice. Placed in your free time: today at 18:00, Wednesday at 18:00, Friday at 18:00 and Sunday at 17:00.");
     expect(await waiting("tom")).toEqual([]);
     expect((await routinesOf("tom")).map((r) => [r.title, r.timesPerWeek, r.minutes, r.conditions, r.status])).toEqual([["Guitar practice", 4, 30, [RoutineCondition.evenings], RoutineStatus.active]]);
     // With nothing waiting, "yes" saves nothing more.
@@ -52,7 +53,9 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect(await said("call it long ride")).toBe("Which one? Bike or Play guitar.");
     expect(await said("bike at weekends")).toBe("Changed: Bike, twice a week, 2 hours, dry weather and weekends. Shall I save them, or is there anything to change?");
     expect(await said("guitar 30 minutes")).toBe("Changed: Play guitar, every day, 30 min. Shall I save them, or is there anything to change?");
-    expect(await said("looks good")).toBe("Saved as your routines: Bike and Play guitar.");
+    expect(await said("looks good")).toBe(
+      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:00; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 12:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
+    );
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
   });
 
@@ -66,7 +69,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
   test("[RTN-1] a new ask replaces one left unanswered: only the latest is waiting, and the earlier one is never saved", async () => {
     await said("schedule swimming twice a week", "priya");
     expect(await said("schedule pilates once a week", "priya")).toBe("Here's what I understood: Pilates, once a week, 30 min. Shall I save it, or is there anything to change?");
-    expect(await said("yes", "priya")).toBe("Saved as your routine: Pilates.");
+    expect(await said("yes", "priya")).toBe("Saved as your routine: Pilates. Placed in your free time: Thursday at 18:00.");
     expect((await routinesOf("priya")).filter((r) => r.status === RoutineStatus.active).map((r) => r.title)).toEqual(["Pilates"]);
   });
 

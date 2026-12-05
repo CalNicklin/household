@@ -7,7 +7,10 @@ import {
   type Reminder,
   ReminderStatus,
   type Routine,
+  type RoutineSession,
+  RoutineSessionStatus,
   RoutineStatus,
+  Weekday,
   zBacklogCreateInput,
   zBacklogDoneInput,
   zBacklogItem,
@@ -16,6 +19,8 @@ import {
   zLocalDateRangeInput,
   zPendingRoutinesInput,
   zPersonInput,
+  zPlaceSessionsInput,
+  zPlaceSessionsOutput,
   zReminder,
   zReminderCancelInput,
   zReminderChangeInput,
@@ -26,13 +31,15 @@ import {
   zRoutine,
   zRoutineDraftInput,
   zRoutineIdsInput,
+  zRoutineSession,
   zRoutineSetInput,
   zUpcomingRemindersInput,
 } from "@household/contracts";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DomainDb } from "../../db/index.ts";
 import { iso } from "../../db/map.ts";
+import { addLocalDays, startOfLocalDay, weekdayOf } from "../../time.ts";
 import { actingPerson, type Actor, actorProcedure, forbid, logDeleted, personProcedure, readProcedure, router, systemProcedure } from "../../trpc.ts";
 import * as schema from "./schema.ts";
 
@@ -60,6 +67,21 @@ const toReminder = (r: typeof schema.reminders.$inferSelect): Reminder => ({
   createdVia: r.createdVia,
   status: r.status,
   createdAt: iso(r.createdAt),
+});
+
+const MINUTE_MS = 60_000;
+
+const toSession = (s: typeof schema.routineSessions.$inferSelect, r: Pick<typeof schema.routines.$inferSelect, "owner" | "title">): RoutineSession => ({
+  id: s.id,
+  routine: s.routineId,
+  owner: r.owner,
+  title: r.title,
+  week: s.week,
+  status: s.status,
+  startsAt: s.startsAt === null ? null : iso(s.startsAt),
+  endsAt: s.endsAt === null ? null : iso(s.endsAt),
+  toldInChat: s.toldInChat,
+  decidedAt: iso(s.decidedAt),
 });
 
 const toRoutine = (r: typeof schema.routines.$inferSelect): Routine => ({
@@ -91,7 +113,7 @@ function askingPerson(actor: Actor, sourceMessage: string, thing = "a reminder")
   return person;
 }
 
-export function backlogRouter(db: BacklogDb) {
+export function backlogRouter(db: BacklogDb, timeZone: string) {
   const reminderRow = async (id: string) => {
     const row = await db.query.reminders.findFirst({ where: eq(schema.reminders.id, id) });
     if (row === undefined) forbid(`no reminder ${id}`);
@@ -136,6 +158,61 @@ export function backlogRouter(db: BacklogDb) {
     // can't also change, save or turn it down: only a later reply can.
     if (rows.some((r) => r.sourceMessage === sourceMessage)) forbid("RTN-1: a routine waits for a reply once it has been read back");
     return rows;
+  };
+  /**
+   * RTN-3: write one week's sessions as the rules placed them. Only saved routines, only the owner's own
+   * when a job acting for them places them (`owner`), each session inside that week, and no more than
+   * a routine's times a week. One placing at a time per week (an advisory lock): a routine that already
+   * has that week's sessions keeps them, so each week is placed once; and if another placing wrote one
+   * of the same person's sessions on top of these meanwhile, nothing is written and the caller places afresh.
+   */
+  const placeSessions = async (ctx: { now: Date; publish: (t: "backlog") => void }, input: z.infer<typeof zPlaceSessionsInput>, owner: string | null) => {
+    const ids = [...new Set([...input.placed.map((p) => p.routine), ...input.unplaced.map((u) => u.routine)])];
+    if (ids.length === 0) return { sessions: [], clashed: false };
+    if (weekdayOf(input.week) !== Weekday.mon) forbid("RTN-3: a week starts on a Monday");
+    const routines = await db.select().from(schema.routines).where(inArray(schema.routines.id, ids));
+    if (routines.length !== ids.length || routines.some((r) => r.status !== RoutineStatus.active)) forbid("RTN-3: only a saved routine has sessions");
+    if (owner !== null && routines.some((r) => r.owner !== owner)) forbid("PRV-1: a job can only place its own person's routines");
+    const byId = new Map(routines.map((r) => [r.id, r]));
+    // Between the week's Monday and the next, in the house's time zone, and as long as the routine says.
+    const weekStart = startOfLocalDay(input.week, timeZone).getTime();
+    const weekEnd = startOfLocalDay(addLocalDays(input.week, 7), timeZone).getTime();
+    for (const p of input.placed) {
+      const starts = new Date(p.startsAt).getTime();
+      const ends = new Date(p.endsAt).getTime();
+      const minutes = byId.get(p.routine)?.minutes ?? 0;
+      if (starts < weekStart || ends > weekEnd || ends - starts !== minutes * MINUTE_MS) forbid("RTN-3: a session is placed inside its week, as long as its routine");
+    }
+    for (const r of routines) {
+      const count = input.placed.filter((p) => p.routine === r.id).length + input.unplaced.filter((u) => u.routine === r.id).reduce((n, u) => n + u.count, 0);
+      if (count > r.timesPerWeek) forbid("RTN-3: no more sessions than the routine's times a week");
+    }
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`routine-sessions:${input.week}`}, 0))`);
+      const week = await tx.query.routineSessions.findMany({ where: eq(schema.routineSessions.week, input.week), with: { routine: true } });
+      const done = new Set(week.map((e) => e.routineId));
+      // Only sessions of routines still saved are taken, as `routineSessions` (what the planner read) has it.
+      const existing = week.filter((e) => e.routine.status === RoutineStatus.active);
+      const placed = input.placed.filter((p) => !done.has(p.routine));
+      const clashed = placed.some((p) => {
+        const mine = byId.get(p.routine)?.owner;
+        return existing.some((e) => e.routine.owner === mine && e.startsAt !== null && e.endsAt !== null && e.startsAt < new Date(p.endsAt) && e.endsAt > new Date(p.startsAt));
+      });
+      if (clashed) return { written: [], clashed: true };
+      const rows = [
+        ...placed.map((p) => ({ routineId: p.routine, status: RoutineSessionStatus.placed, startsAt: new Date(p.startsAt), endsAt: new Date(p.endsAt) })),
+        ...input.unplaced.filter((u) => !done.has(u.routine)).flatMap((u) => Array.from({ length: u.count }, () => ({ routineId: u.routine, status: RoutineSessionStatus.unplaced, startsAt: null, endsAt: null }))),
+      ].map((r) => ({ ...r, week: input.week, toldInChat: input.toldInChat, decidedAt: ctx.now }));
+      return { written: rows.length === 0 ? [] : await tx.insert(schema.routineSessions).values(rows).returning(), clashed: false };
+    });
+    if (result.written.length > 0) ctx.publish("backlog");
+    return {
+      clashed: result.clashed,
+      sessions: result.written.flatMap((w) => {
+        const r = byId.get(w.routineId);
+        return r === undefined ? [] : [toSession(w, r)];
+      }),
+    };
   };
   return router({
     list: readProcedure.output(z.array(zBacklogItem)).query(async () => (await db.select().from(schema.items).orderBy(desc(schema.items.createdAt))).map(toItem)),
@@ -383,6 +460,38 @@ export function backlogRouter(db: BacklogDb) {
         return rows.sort((a, b) => a.position - b.position).map(toRoutine);
       }),
 
+    /** RTN-3: every saved routine, for placing a week's sessions. */
+    activeRoutines: readProcedure.output(z.array(zRoutine)).query(async () => (await db.select().from(schema.routines).where(eq(schema.routines.status, RoutineStatus.active)).orderBy(asc(schema.routines.savedAt), asc(schema.routines.position))).map(toRoutine)),
+
+    /** RTN-3: the sessions of the weeks whose Monday is from `from` to `to`, of routines still saved, in time order. */
+    routineSessions: readProcedure
+      .input(zLocalDateRangeInput)
+      .output(z.array(zRoutineSession))
+      .query(async ({ input }) => {
+        const rows = await db.query.routineSessions.findMany({
+          where: and(gte(schema.routineSessions.week, input.from), lte(schema.routineSessions.week, input.to)),
+          with: { routine: true },
+          orderBy: [asc(schema.routineSessions.startsAt), asc(schema.routineSessions.decidedAt)],
+        });
+        return rows.filter((s) => s.routine.status === RoutineStatus.active).map((s) => toSession(s, s.routine));
+      }),
+
+    /** RTN-3: the week's sessions the morning timer placed for every saved routine without them yet. */
+    placeSessions: systemProcedure
+      .input(zPlaceSessionsInput)
+      .output(zPlaceSessionsOutput)
+      .mutation(async ({ ctx, input }) => placeSessions(ctx, input, null)),
+
+    /** RTN-3: this week's sessions of routines a person just saved, placed by the job answering them. */
+    placeOwnSessions: actorProcedure
+      .input(zPlaceSessionsInput)
+      .output(zPlaceSessionsOutput)
+      .mutation(async ({ ctx, input }) => {
+        const owner = actingPerson(ctx.actor);
+        if (owner === null) forbid("PRV-1: a routine's sessions are placed for its owner");
+        return placeSessions(ctx, input, owner);
+      }),
+
     routines: readProcedure
       .input(zRoutineIdsInput)
       .output(z.array(zRoutine))
@@ -460,10 +569,13 @@ export function backlogRouter(db: BacklogDb) {
       notNows: await db.select().from(schema.notNows).where(eq(schema.notNows.person, input.person)),
       reminders: (await db.select().from(schema.reminders).where(eq(schema.reminders.askedBy, input.person))).map(toReminder),
       routines: (await db.select().from(schema.routines).where(eq(schema.routines.owner, input.person))).map(toRoutine),
+      routineSessions: (await db.query.routineSessions.findMany({ with: { routine: true } })).filter((s) => s.routine.owner === input.person).map((s) => toSession(s, s.routine)),
     })),
     deletePerson: systemProcedure.input(zPersonInput).mutation(async ({ input }) => {
       await db.delete(schema.notNows).where(eq(schema.notNows.person, input.person));
       await db.delete(schema.reminders).where(eq(schema.reminders.askedBy, input.person));
+      const routines = await db.select({ id: schema.routines.id }).from(schema.routines).where(eq(schema.routines.owner, input.person));
+      if (routines.length > 0) await db.delete(schema.routineSessions).where(inArray(schema.routineSessions.routineId, routines.map((r) => r.id)));
       await db.delete(schema.routines).where(eq(schema.routines.owner, input.person));
       const mine = await db.select({ id: schema.items.id }).from(schema.items).where(eq(schema.items.createdBy, input.person));
       if (mine.length > 0) await db.delete(schema.items).where(and(inArray(schema.items.id, mine.map((m) => m.id))));
