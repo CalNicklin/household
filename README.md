@@ -1,6 +1,6 @@
 # Household
 
-A coordinator for one family's life admin. It owns the remembering so neither parent has to: it reads the shared calendar, a brain-dump backlog, the weather, daylight, parcels and a few household rules, and composes a morning screen for the kitchen iPad plus a handful of well-timed messages. On a hard day it makes the day smaller. It can only suggest; it never moves, deletes or spends.
+A coordinator for one family's life admin. It owns the remembering so neither parent has to: it reads the shared calendar, a brain-dump backlog, the weather, daylight, parcels and a few household rules, and composes a morning screen for the kitchen iPad plus a handful of well-timed messages. On a hard day it makes the day smaller. It can only suggest; it never moves, deletes or spends. The one thing it writes to a calendar is a routine session you asked it to schedule, on your own calendar (RTN-4, PRV-1).
 
 The product is the morning glance and the "what now?" answer. Everything else is an input to that.
 
@@ -27,7 +27,7 @@ These are settled. Do not relitigate them in code; raise a question on the Linea
 - **Artifacts**: S3-compatible object storage we run, referenced by key from Postgres.
 - **Rules vs agent**: babysitter, bins, nursery and washing nudges are deterministic code with tests. The agent is consulted only for fitting backlog items into gaps and for wording.
 - **Quality gates**: `pnpm check` runs tsc (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), oxlint, Fallow (`fallow audit`, with architecture boundaries encoding the contracts-first direction and one-database-per-domain), drizzle-kit check and tests. It is the only command CI runs.
-- **Git**: Entire is enabled; every commit carries an `Entire-Checkpoint` trailer. One PR per Linear issue, branch named after the issue ID.
+- **Git**: One PR per Linear issue, branch named after the issue ID.
 - **Hosting**: our own server, one `docker compose up`.
 
 ## Design

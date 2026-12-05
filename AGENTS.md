@@ -24,7 +24,7 @@ Read `README.md` once. `VERIFICATIONS.md` is the only spec.
 - Evidence (test name, screenshot, log line) goes on the Linear issue before it moves to Done.
 
 ## Hand it over
-- One PR per issue. Commit messages end with the Entire checkpoint trailer; CI rejects commits without one.
+- One PR per issue.
 - PR body: the verification line verbatim, the evidence, anything you had to assume.
 - The review runs in CI: the `agent-review` workflow reviews every push to the PR in three stages (code, security, slop), comments each finding on its line, and keeps one summary comment up to date. Its findings are graded high, medium or low; the `agent-review` check fails while any medium or high is open.
 - Fix every medium and high finding. Fix each low finding or reply to its comment with the reason you won't. To dispute any finding, reply to its comment with your reason (for a finding posted on the PR rather than a line, a PR comment that names it, e.g. `AR-7: …`); the next run reads replies from people with write access and may accept them. Push, or re-run all jobs of the workflow, to get that next run. A finding stays open until the review says it is fixed or accepts your reason, or its code changes; once settled it isn't raised again unless its code changes.

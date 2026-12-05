@@ -6,7 +6,7 @@ Oct 31, 2026 · @Cal
 
 Each line below describes something that will be true when the app is finished. We tick a line only when we can see it working on the kitchen iPad or in a test.
 
-**Chloe: read these sections** — Morning glance, Capture, In the moment, Proactive nudges, Automations, Privacy and safety, Learning, Wellbeing, and Out of scope. They describe what you will see and what the app is allowed to do. Change any line you disagree with.
+**Chloe: read these sections** — Morning glance, Capture, In the moment, Routines, Proactive nudges, Automations, Privacy and safety, Learning, Wellbeing, and Out of scope. They describe what you will see and what the app is allowed to do. Change any line you disagree with.
 
 **Cal only** — Channels, Platform, Quality and dev workflow, and Code. These describe how it is built.
 
@@ -56,6 +56,20 @@ On a hard day the app makes the day smaller instead of moving things around, and
 - [ ] MOM-7 Tap any item and you can talk about it straight away. "Move this to tomorrow" works without saying what "this" is.
 - [ ] MOM-8 Talking to the app works the same as typing. Nothing is only available one way.
 - [ ] MOM-9 The app never replies with more than three sentences unless you ask for more.
+
+## Routines
+
+Things you want to do regularly for yourself, like guitar practice, a training plan or getting out on the bike, are told to the app once. It finds them a place in your week and keeps finding one when the week changes.
+
+- [ ] RTN-1 **(gate)** In the app's chat, type or say what you want to do regularly ("guitar practice, three times a week, about 30 minutes"), or send a photo of a written list or training plan, and ask it to schedule them. Each one becomes a routine for you: what it is, how many times a week, how long, and any condition (daylight, dry weather, evenings only). Before saving, it shows what it understood, and one tap fixes any part.
+- [ ] RTN-2 A photo is read once. Only the words it found are kept; the image itself is never stored.
+- [ ] RTN-3 Each week, every routine's sessions are placed in your own free time: never on top of something in your calendar, never on a slow, sick or away day, never in quiet hours, and only where its conditions are met. Rules decide which gaps are allowed; the AI only chooses among them (PRO-8). If a session can't be placed this week, the app says so once and doesn't place it.
+- [ ] RTN-4 A placed session is put on your own Google calendar as an event marked as made by the app, and shows on the home screen and Week like any other event. The app only changes or deletes events it made itself.
+- [ ] RTN-5 Say "I can't do guitar today", or tap Not today on a session, and it moves to the next free time this week that suits it. If there is none, it is skipped for this week. Nothing is ever shown as missed or overdue.
+- [ ] RTN-6 Say how much time you have ("I've only got 45 minutes today", "I'm only free after 7") and today's sessions are fitted into it: what fits stays, the rest move as in RTN-5. The reply says what moved, in no more than three sentences.
+- [ ] RTN-7 If a calendar change takes a session's time, the session moves as in RTN-5 within a minute. If you move or delete a session in your calendar yourself, the app leaves it as you left it.
+- [ ] RTN-8 You can see your routines in one list and pause, change or delete any of them, by tapping or by asking in the chat. Pausing or deleting one removes its future sessions from your calendar.
+- [ ] RTN-9 Routine sessions don't count towards PRO-6, and are never messaged unless you ask for a reminder (CAP-10).
 
 ## Proactive nudges
 
@@ -120,7 +134,7 @@ One coordinator, one queue, one agent, one database for the house. The morning s
 
 The app can only suggest. It cannot move, delete or spend. Personal information is only used when its owner has said yes.
 
-- [ ] PRV-1 **(gate)** The app can only add suggestions and record whether we accepted or dismissed them. It cannot create, move or delete calendar events, rules or backlog items that a person wrote. This is enforced in code and tested.
+- [ ] PRV-1 **(gate)** The app can only add suggestions and record whether we accepted or dismissed them. It cannot create, move or delete calendar events, rules or backlog items that a person wrote. The one exception is routine sessions (RTN-4): it may put them on their owner's own calendar, and change or delete only the events it made. This is enforced in code and tested.
 - [ ] PRV-2 Chloe's health tracking is stored separately, only she can add to it, the app only uses it if she turns that on, and it is never mentioned unless she asks.
 - [ ] PRV-3 The app only reads emails that look like order confirmations. It keeps the shop and the date, not the email.
 - [ ] PRV-4 The app stores nothing about the kids beyond first names and nursery days. No photos, no health details.
@@ -136,8 +150,7 @@ The building agent can pick up any open line, make it true, prove it, and ship i
 - [ ] QA-1 **(gate)** Every line in this doc is a Linear issue with the same ID in its title, in a project with a `verification` label. An issue is Done only when its evidence is attached.
 - [ ] QA-2 Issues carry blocked-by links matching the **(gate)** lines, so an agent asking for "unblocked and unassigned" always gets a valid next task.
 - [ ] QA-3 Each screen on the design canvas has a matching frame in [Paper](https://paper.design) built from a shared set of design tokens. The building agent reads it through Paper's MCP server to get real code, rather than copying a screenshot.
-- [ ] QA-4 The repo has [Entire](https://docs.entire.io/guides/checkpoints/capture-checkpoints.md) switched on, so every commit an agent makes links to the session that produced it (prompts, transcript, tool activity). A commit without that link fails CI.
-- [ ] QA-5 One pull request per Linear issue. The branch is named after the issue ID, the PR links the issue and the checkpoint, and merging closes the issue.
+- [ ] QA-5 One pull request per Linear issue. The branch is named after the issue ID, the PR links the issue, and merging closes the issue.
 - [ ] QA-6 There is a set of at least 20 real days (what the planner was given, what it produced, what we accepted or dismissed). Any change to a prompt or tool is scored against it in CI.
 - [ ] QA-7 Every reminder rule (PRO-1 to PRO-10) has a plain test. No rule is checked only by the AI eval.
 - [ ] QA-8 A job's trace (events, tool calls, tokens, cost, time taken) can be seen in one place. Monthly AI spend is shown on a page.

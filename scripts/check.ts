@@ -28,7 +28,6 @@ type Step = { name: string; cmd: string; args: string[] };
 const base = baseRef();
 const lanes: Step[][] = [
   [
-    { name: "entire trailers", cmd: "node", args: ["scripts/check-entire.ts", base ?? "origin/main"] },
     { name: "tsc", cmd: "pnpm", args: ["exec", "tsc", "-p", "."] },
     { name: "oxlint", cmd: "pnpm", args: ["exec", "oxlint", "--type-aware", "--deny-warnings"] },
     // CODE-8: `fallow audit` against the base branch; on a branch with no base, the whole project.

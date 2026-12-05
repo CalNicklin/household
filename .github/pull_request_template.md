@@ -10,7 +10,6 @@ Closes LINEAR-ISSUE-ID
 
 - Tests (names start with the verification ID):
 - Screenshots of the journey on the preview (FB-4):
-- Entire checkpoint (QA-4):
 
 ## Review
 
