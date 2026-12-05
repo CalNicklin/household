@@ -4,6 +4,7 @@ import {
   ModelKeySource,
   type ModelKeyView,
   PersonRole,
+  type SetModelKeyOutput,
   zBacklogScreen,
   zBacklogSetTagsInput,
   zConversationView,
@@ -51,7 +52,7 @@ export type ViewHooks = {
   /** HOU-149: start today's plan through the coordinator, at most once an hour. */
   planToday: (build: string | null) => Promise<unknown>;
   /** PLT-12: try a new AI provider key with the provider before the house keeps it. */
-  checkModelKey: (key: string) => Promise<ModelKeyCheck>;
+  checkModelKey: (key: string) => Promise<SetModelKeyOutput>;
 };
 
 /** PLT-12: the house's AI key as Settings shows it: where it comes from, its last four, who changed it. */
@@ -112,9 +113,9 @@ export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
         const people = await rt.system("views").household.people();
         if (people.find((p) => p.id === ctx.actor.person)?.role !== PersonRole.adult) throw new TRPCError({ code: "FORBIDDEN", message: "PLT-12: only an adult can change the house's AI key" });
         if (!mayTryKey(rt, ctx.actor.person)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLT-12: too many keys tried in the last hour" });
-        const result = await hooks.checkModelKey(input.key);
+        const { result, said } = await hooks.checkModelKey(input.key);
         if (result === ModelKeyCheck.ok) await me(ctx.actor.person).household.storeModelKey({ sealed: sealText(rt.env.STORAGE_KEY, input.key), last4: input.key.slice(-4) });
-        return { result };
+        return { result, said };
       }),
     settings: personProcedure.output(zSettingsView).query(async ({ ctx }) => {
       const api = rt.system("views");

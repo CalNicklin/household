@@ -140,6 +140,11 @@ function ModelKey({ modelKey }: { modelKey: ModelKeyView }) {
               {save.isPending ? "Trying it…" : "Try and save"}
             </Button>
             {answer === null ? null : <Text tone={answer.tone}>{answer.text}</Text>}
+            {save.data === undefined || save.data.said === null ? null : (
+              <Text tone="muted" small>
+                The AI provider said: {save.data.said}
+              </Text>
+            )}
             {failure === null ? null : <Text tone="alert">{failure}</Text>}
           </Form>
         ) : (

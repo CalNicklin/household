@@ -1,7 +1,8 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { APICallError, type LanguageModelV4 } from "@ai-sdk/provider";
-import { Limits, ModelKeyCheck, ModelProvider } from "@household/contracts";
+import { Limits, ModelKeyCheck, ModelProvider, type SetModelKeyOutput } from "@household/contracts";
+import { z } from "zod";
 import type { Env } from "../env.ts";
 import { practiceModel } from "./practice-model.ts";
 
@@ -46,22 +47,52 @@ function isOutOfCredit(error: unknown): boolean {
   return e.statusCode === 402 || (e.statusCode === 400 && /credit balance/i.test(said)) || (e.statusCode === 429 && /insufficient_quota/.test(said));
 }
 
+const zProviderBody = z.object({ error: z.object({ type: z.string() }) });
+const codeOf = (x: unknown) => (typeof x === "object" && x !== null && "code" in x && typeof x.code === "string" ? ` ${x.code}` : "");
+
+/**
+ * PLT-12: what the provider said, in a line an adult can act on: its status, error type and words for
+ * an answer; the error's name and code (never its message) for a call that got none, since a failed
+ * header can quote the key. The key itself is cut out wherever it appears.
+ */
+function providerSaid(error: unknown, apiKey: string): string {
+  const e = providerError(error);
+  let said: string;
+  if (e === null) {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
+    said = `no answer: ${error instanceof Error ? error.name : typeof error}${codeOf(error)}${cause === null ? "" : ` (${cause.name}${codeOf(cause)})`}`;
+  } else {
+    let type = "";
+    try {
+      type = ` ${zProviderBody.parse(JSON.parse(e.responseBody ?? "")).error.type}`;
+    } catch {
+      // No JSON body: the status and words say enough.
+    }
+    said = `${e.statusCode ?? "no status"}${type}: ${e.message}`;
+  }
+  // limit: modelKeySaidChars
+  return said.split(apiKey).join("…").slice(0, Limits.modelKeySaidChars.value);
+}
+
 /**
  * PLT-12: try a key before the house keeps it: ask the configured model for a few tokens. A 401/403 is
  * the provider refusing the key; no credit left is it refusing to serve one it knows; anything else that
  * fails (network, outage, rate limit, the server's own model setting) means it couldn't be checked.
+ * For a key that didn't work, `said` is what the provider answered, so the adult (and the log) can see why.
  */
-export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string): Promise<ModelKeyCheck> {
+export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string): Promise<SetModelKeyOutput> {
   try {
     await languageModel(env, apiKey).doGenerate({
       prompt: [{ role: "user", content: [{ type: "text", text: "Say ok." }] }],
       // limit: modelKeyCheckTokens
       maxOutputTokens: Limits.modelKeyCheckTokens.value,
     });
-    return ModelKeyCheck.ok;
+    return { result: ModelKeyCheck.ok, said: null };
   } catch (error) {
-    if (isKeyRefused(error)) return ModelKeyCheck.refused;
-    return isOutOfCredit(error) ? ModelKeyCheck.rejected : ModelKeyCheck.unreachable;
+    const result = isKeyRefused(error) ? ModelKeyCheck.refused : isOutOfCredit(error) ? ModelKeyCheck.rejected : ModelKeyCheck.unreachable;
+    const said = providerSaid(error, apiKey);
+    console.warn(JSON.stringify({ event: "model-key-check", result, said }));
+    return { result, said };
   }
 }
 

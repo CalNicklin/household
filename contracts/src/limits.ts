@@ -24,6 +24,7 @@ type Limit = { readonly value: number; readonly reason: LimitReason; readonly no
 export const Limits = {
   modelKeyChars: { value: 512, reason: "OWASP_API4", note: "PLT-12: a pasted AI provider key. Anthropic and OpenAI keys are under 200 characters, so anything longer isn't one." },
   modelKeyCheckTokens: { value: 16, reason: "PROVIDER_HARD_LIMIT", note: "PLT-12: trying a new key asks the model for a few tokens: enough to prove the provider takes the key, at almost no cost. OpenAI's Responses API refuses max_output_tokens under 16 (a 400), so 16, not 1." },
+  modelKeySaidChars: { value: 200, reason: "OWASP_API4", note: "PLT-12: what the AI provider said about a key that didn't work, shown in Settings and logged: its status, error type and first words, enough to tell no credit from a missing model." },
   modelKeyChecksPerHour: { value: 10, reason: "OWASP_API4", note: "PLT-12: each try of a new key is a real provider call, so one person gets ten an hour: plenty to fix a mistyped key, too few to run up calls from a stolen session." },
   maxPhotoBytes: { value: 5 * 1024 * 1024, reason: "PROVIDER_HARD_LIMIT", note: "RTN-1: one photo sent from the app to be read. Anthropic refuses an image over 5 MB (https://docs.claude.com/en/docs/build-with-claude/vision); the app shrinks a phone photo to well under that first." },
   routinesPerMessage: { value: 12, reason: "OWASP_LLM06", note: "RTN-1: routines one message (or one photo of a plan) can draft; a week's training plan is a handful, so twelve bounds what one message can write." },
