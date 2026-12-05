@@ -6,12 +6,15 @@ import {
   Limits,
   type Reminder,
   ReminderStatus,
+  type Routine,
+  RoutineStatus,
   zBacklogCreateInput,
   zBacklogDoneInput,
   zBacklogItem,
   zBacklogSetTagsInput,
   zIdInput,
   zLocalDateRangeInput,
+  zPendingRoutinesInput,
   zPersonInput,
   zReminder,
   zReminderCancelInput,
@@ -20,6 +23,10 @@ import {
   zReminderMoveInput,
   zRemindersToBacklogInput,
   zRemindInput,
+  zRoutine,
+  zRoutineDraftInput,
+  zRoutineIdsInput,
+  zRoutineSetInput,
   zUpcomingRemindersInput,
 } from "@household/contracts";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL } from "drizzle-orm";
@@ -52,6 +59,19 @@ const toReminder = (r: typeof schema.reminders.$inferSelect): Reminder => ({
   askedBy: r.askedBy,
   createdVia: r.createdVia,
   status: r.status,
+  createdAt: iso(r.createdAt),
+});
+
+const toRoutine = (r: typeof schema.routines.$inferSelect): Routine => ({
+  id: r.id,
+  owner: r.owner,
+  title: r.title,
+  timesPerWeek: r.timesPerWeek,
+  minutes: r.minutes,
+  conditions: r.conditions,
+  status: r.status,
+  createdVia: r.createdVia,
+  sourceMessage: r.sourceMessage,
   createdAt: iso(r.createdAt),
 });
 
@@ -102,6 +122,20 @@ export function backlogRouter(db: BacklogDb) {
     if (row === undefined) throw new Error("update failed");
     ctx.publish("backlog");
     return toItem(row);
+  };
+  /**
+   * RTN-1: a person's own routines, by id, for a change they asked for in the chat: only them, or a job
+   * acting on the message they sent (PRV-1). Anyone else's, or one that isn't there, is refused.
+   */
+  const ownRoutines = async (actor: Actor, sourceMessage: string, ids: readonly string[]) => {
+    const person = askingPerson(actor, sourceMessage, "a routine");
+    const rows = await db.select().from(schema.routines).where(inArray(schema.routines.id, [...ids]));
+    if (rows.length !== new Set(ids).size) forbid("no such routine");
+    if (rows.some((r) => r.owner !== person)) forbid("PRV-1: only its owner can change a routine");
+    // RTN-1: a routine is read back before anything happens to it, so the message that asked for it
+    // can't also change, save or turn it down: only a later reply can.
+    if (rows.some((r) => r.sourceMessage === sourceMessage)) forbid("RTN-1: a routine waits for a reply once it has been read back");
+    return rows;
   };
   return router({
     list: readProcedure.output(z.array(zBacklogItem)).query(async () => (await db.select().from(schema.items).orderBy(desc(schema.items.createdAt))).map(toItem)),
@@ -308,15 +342,129 @@ export function backlogRouter(db: BacklogDb) {
         return moved;
       }),
 
+    /**
+     * RTN-1: the routines one message asked for, as drafts for the person who sent it. As with a capture
+     * (PRV-1), a job may draft them only from that person's own message; a retried job finds them again.
+     */
+    draftRoutines: actorProcedure
+      .input(zRoutineDraftInput)
+      .output(z.array(zRoutine))
+      .mutation(async ({ ctx, input }) => {
+        const owner = actingPerson(ctx.actor);
+        if (owner === null) forbid("PRV-1: a routine must be asked for by a person");
+        if (ctx.actor.kind === ActorKind.agent && ctx.actor.message !== input.sourceMessage) forbid("PRV-1: a job can only draft routines from the message it is handling");
+        const existing = await db.select().from(schema.routines).where(eq(schema.routines.sourceMessage, input.sourceMessage)).orderBy(asc(schema.routines.position));
+        if (existing.length > 0) return existing.map(toRoutine);
+        // A new ask replaces any of this person's routines still waiting from an earlier one: only the
+        // latest reading is waiting for a yes, and nothing unanswered is ever saved.
+        const rows = await db.transaction(async (tx) => {
+          await tx
+            .update(schema.routines)
+            .set({ status: RoutineStatus.discarded })
+            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft)));
+          return tx
+          .insert(schema.routines)
+          .values(
+            input.routines.map((r, position) => ({
+              owner,
+              title: r.title,
+              timesPerWeek: r.timesPerWeek,
+              minutes: r.minutes,
+              conditions: [...new Set(r.conditions)],
+              createdVia: input.createdVia,
+              sourceMessage: input.sourceMessage,
+              position,
+              createdAt: ctx.now,
+            })),
+          )
+          .returning();
+        });
+        ctx.publish("backlog");
+        return rows.sort((a, b) => a.position - b.position).map(toRoutine);
+      }),
+
+    routines: readProcedure
+      .input(zRoutineIdsInput)
+      .output(z.array(zRoutine))
+      .query(async ({ input }) => (await db.select().from(schema.routines).where(inArray(schema.routines.id, input.ids)).orderBy(asc(schema.routines.createdAt), asc(schema.routines.position))).map(toRoutine)),
+
+    /**
+     * RTN-1: their routines still waiting to be saved: the ones their latest ask since `since` (the start
+     * of yesterday, waitingSince) drafted, in the order they said them. Read into the prompt so "yes" and "make it four
+     * times a week" know what they are about.
+     */
+    pendingRoutines: readProcedure
+      .input(zPendingRoutinesInput)
+      .output(z.array(zRoutine))
+      .query(async ({ input }) => {
+        const drafts = await db
+          .select()
+          .from(schema.routines)
+          .where(and(eq(schema.routines.owner, input.owner), eq(schema.routines.status, RoutineStatus.draft), gte(schema.routines.createdAt, new Date(input.since))))
+          .orderBy(desc(schema.routines.createdAt), asc(schema.routines.position));
+        // Two asks at once could both leave drafts: only the newest is the one read back last.
+        const latest = drafts[0]?.sourceMessage;
+        return drafts.filter((r) => r.sourceMessage === latest).map(toRoutine);
+      }),
+
+    /** RTN-1: a part of a routine changed because its owner said so. Only while it waits to be saved. */
+    setRoutine: actorProcedure
+      .input(zRoutineSetInput)
+      .output(zRoutine)
+      .mutation(async ({ ctx, input }) => {
+        const [row] = await ownRoutines(ctx.actor, input.sourceMessage, [input.id]);
+        if (row?.status !== RoutineStatus.draft) forbid("that routine isn't waiting to be saved");
+        const { id, sourceMessage: _asked, ...parts } = input;
+        const conditions = parts.conditions === undefined ? {} : { conditions: [...new Set(parts.conditions)] };
+        const [updated] = await db
+          .update(schema.routines)
+          .set({ ...(parts.title === undefined ? {} : { title: parts.title.trim() }), ...(parts.timesPerWeek === undefined ? {} : { timesPerWeek: parts.timesPerWeek }), ...(parts.minutes === undefined ? {} : { minutes: parts.minutes }), ...conditions })
+          .where(eq(schema.routines.id, id))
+          .returning();
+        if (updated === undefined) throw new Error("update failed");
+        ctx.publish("backlog");
+        return toRoutine(updated);
+      }),
+
+    /** RTN-1: its owner says yes to what the house understood. Only drafts change; a saved one stays saved. */
+    saveRoutines: actorProcedure
+      .input(zRoutineIdsInput)
+      .output(z.array(zRoutine))
+      .mutation(async ({ ctx, input }) => {
+        await ownRoutines(ctx.actor, input.sourceMessage, input.ids);
+        await db
+          .update(schema.routines)
+          .set({ status: RoutineStatus.active, savedAt: ctx.now })
+          .where(and(inArray(schema.routines.id, input.ids), eq(schema.routines.status, RoutineStatus.draft)));
+        ctx.publish("backlog");
+        return (await db.select().from(schema.routines).where(inArray(schema.routines.id, input.ids)).orderBy(asc(schema.routines.position))).map(toRoutine);
+      }),
+
+    /** RTN-1: its owner says no to what the house understood, and nothing is saved. */
+    discardRoutines: actorProcedure
+      .input(zRoutineIdsInput)
+      .output(z.array(zRoutine))
+      .mutation(async ({ ctx, input }) => {
+        await ownRoutines(ctx.actor, input.sourceMessage, input.ids);
+        await db
+          .update(schema.routines)
+          .set({ status: RoutineStatus.discarded })
+          .where(and(inArray(schema.routines.id, input.ids), eq(schema.routines.status, RoutineStatus.draft)));
+        ctx.publish("backlog");
+        return (await db.select().from(schema.routines).where(inArray(schema.routines.id, input.ids)).orderBy(asc(schema.routines.position))).map(toRoutine);
+      }),
+
     /** PRV-7. */
     exportPerson: systemProcedure.input(zPersonInput).query(async ({ input }) => ({
       items: (await db.select().from(schema.items).where(eq(schema.items.createdBy, input.person))).map(toItem),
       notNows: await db.select().from(schema.notNows).where(eq(schema.notNows.person, input.person)),
       reminders: (await db.select().from(schema.reminders).where(eq(schema.reminders.askedBy, input.person))).map(toReminder),
+      routines: (await db.select().from(schema.routines).where(eq(schema.routines.owner, input.person))).map(toRoutine),
     })),
     deletePerson: systemProcedure.input(zPersonInput).mutation(async ({ input }) => {
       await db.delete(schema.notNows).where(eq(schema.notNows.person, input.person));
       await db.delete(schema.reminders).where(eq(schema.reminders.askedBy, input.person));
+      await db.delete(schema.routines).where(eq(schema.routines.owner, input.person));
       const mine = await db.select({ id: schema.items.id }).from(schema.items).where(eq(schema.items.createdBy, input.person));
       if (mine.length > 0) await db.delete(schema.items).where(and(inArray(schema.items.id, mine.map((m) => m.id))));
     }),

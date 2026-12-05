@@ -4,6 +4,9 @@
  */
 import { z } from "zod";
 import {
+  RoutineMinutes,
+  RoutineTimesPerWeek,
+  RoutineTitle,
   zActionKind,
   zBacklogStatus,
   zBacklogTag,
@@ -20,6 +23,8 @@ import {
   zQuestionTopic,
   zReminderStatus,
   zRhythmSource,
+  zRoutineCondition,
+  zRoutineStatus,
   zRuleKind,
   zShoppingStatus,
   zTimerKind,
@@ -228,6 +233,27 @@ export const zReminder = z.object({
   createdAt: zIsoDateTime,
 });
 export type Reminder = z.infer<typeof zReminder>;
+
+/** RTN-1: one of a person's routines: what it is, how many times a week, how long, and when it suits. */
+export const zRoutineParts = z.object({
+  title: z.string().trim().min(1).max(RoutineTitle.maxChars),
+  timesPerWeek: z.number().int().min(RoutineTimesPerWeek.min).max(RoutineTimesPerWeek.max),
+  minutes: z.number().int().min(RoutineMinutes.min).max(RoutineMinutes.max),
+  conditions: z.array(zRoutineCondition),
+});
+export type RoutineParts = z.infer<typeof zRoutineParts>;
+
+export const zRoutine = zRoutineParts.extend({
+  id: z.string(),
+  /** The person whose routine it is: whoever asked for it. */
+  owner: z.string(),
+  status: zRoutineStatus,
+  createdVia: zChannel,
+  /** The message that asked for it; only a later one can save, change or drop it (RTN-1). */
+  sourceMessage: z.string(),
+  createdAt: zIsoDateTime,
+});
+export type Routine = z.infer<typeof zRoutine>;
 
 export const zBacklogView = z.object({
   soon: z.array(z.object({ item: zBacklogItem, slot: z.string() })),

@@ -1,6 +1,6 @@
-import { BacklogStatus, BacklogTag, Channel, ReminderStatus } from "@household/contracts";
+import { BacklogStatus, BacklogTag, Channel, ReminderStatus, RoutineCondition, RoutineStatus } from "@household/contracts";
 import { relations } from "drizzle-orm";
-import { boolean, date, integer, pgTable, text } from "drizzle-orm/pg-core";
+import { boolean, date, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
 
 /** CAP-2: no due date, no priority. Only tags. */
@@ -53,3 +53,26 @@ export const itemsRelations = relations(items, ({ many }) => ({ notNows: many(no
 export const notNowsRelations = relations(notNows, ({ one }) => ({
   item: one(items, { fields: [notNows.itemId], references: [items.id] }),
 }));
+
+/**
+ * RTN-1: something one of us does regularly for ourselves. Drafted by a job only from its owner's own
+ * message (PRV-1), one row per routine at its position in that message, and saved only by its owner.
+ */
+export const routines = pgTable(
+  "routines",
+  {
+    id: id(),
+    owner: text("owner").notNull(),
+    title: text("title").notNull(),
+    timesPerWeek: integer("times_per_week").notNull(),
+    minutes: integer("minutes").notNull(),
+    conditions: text("conditions", { enum: values(RoutineCondition) }).array().notNull().default([]),
+    status: text("status", { enum: values(RoutineStatus) }).notNull().default(RoutineStatus.draft),
+    createdVia: text("created_via", { enum: values(Channel) }).notNull(),
+    sourceMessage: text("source_message").notNull(),
+    position: integer("position").notNull(),
+    createdAt: createdAt(),
+    savedAt: at("saved_at"),
+  },
+  (t) => [unique("routines_source_position").on(t.sourceMessage, t.position)],
+);

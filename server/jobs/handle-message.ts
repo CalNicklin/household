@@ -1,9 +1,11 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
-import { type ActionKind, AttachmentKind, Channel, JobStatus, type TimerKind } from "@household/contracts";
+import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, type TimerKind } from "@household/contracts";
 import { type AgentResult, HouseAgent } from "../agent/agent.ts";
 import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/scope.ts";
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
+import type { HeldPhoto } from "../runtime.ts";
+import { routinesWords, waitingSince } from "../rules/routine.ts";
 import { localDate, longDate } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { applyEffects, type ReplanFailure } from "./effects.ts";
@@ -19,6 +21,9 @@ type Meta = {
 };
 
 type AgentStep = AgentResult & { effects: Effects; toolCalls: ToolCall[] };
+
+/** RTN-2: what the house says when a photo's bytes are gone before its job read them (a restart). */
+const PHOTO_LOST = "I couldn't read that photo. Please send it again.";
 
 /** Load what routing needs, but not the words: email text must not land in the workflow's checkpoints (PRV-3). */
 async function loadMeta(messageId: string): Promise<Meta> {
@@ -38,6 +43,24 @@ async function loadMeta(messageId: string): Promise<Meta> {
   };
 }
 
+const LOST = "lost";
+
+/** RTN-1 / RTN-2: a photo's bytes are only in memory; if this process restarted since, they are lost. */
+function heldPhoto(m: Pick<InboundMessage, "attachments" | "dedupeKey">): HeldPhoto | typeof LOST | null {
+  if (!m.attachments.some((a) => a.kind === AttachmentKind.image)) return null;
+  return jobRuntime().photos.get(m.dedupeKey) ?? LOST;
+}
+
+/** RTN-1: routines read back (since the start of yesterday) and not yet saved, so "yes" or "make it four times a week" is about them. */
+async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<string | null> {
+  if (meta.person === null || meta.channel === Channel.email) return null;
+  const rt = jobRuntime();
+  const all = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
+  // A retried job's own drafts aren't waiting for it: it asked for them (the tools agree, RTN-1).
+  const waiting = all.filter((r) => r.sourceMessage !== messageId);
+  return waiting.length === 0 ? null : routinesWords(waiting);
+}
+
 async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<AgentStep> {
   const rt = jobRuntime();
   const scope = jobScope(rt, jobId, messageId, meta.person, meta.channel);
@@ -48,6 +71,9 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
   } else {
     const m = await rt.system("job").jobs.message({ id: messageId });
     const text = m?.text ?? "";
+    const photo = m === null ? null : heldPhoto(m);
+    scope.withPhoto = photo !== null;
+    if (photo === LOST) return { reply: PHOTO_LOST, inputTokens: 0, outputTokens: 0, costMicros: 0, intent: "photo-lost", effects: scope.effects, toolCalls: scope.toolCalls };
     const audio = m?.attachments.find((a) => a.kind === AttachmentKind.audio);
     const words = text !== "" ? text : audio?.kind === AttachmentKind.audio ? audio.transcript : "";
     const refAttachment = m?.attachments.find((a) => a.kind === AttachmentKind.ref);
@@ -57,12 +83,28 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const personName = people.find((p) => p.id === meta.person)?.name ?? "someone";
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
-    result = await agent.respond({ text: words, personName, channel: meta.channel, about, memory, when: `${longDate(localDate(now, rt.timeZone))} ${now.toISOString().slice(11, 16)}Z` });
+    const waiting = await waitingWords(meta, messageId, now);
+    result = await agent.respond({
+      text: words,
+      personName,
+      channel: meta.channel,
+      about,
+      memory,
+      photo,
+      waiting,
+      when: `${longDate(localDate(now, rt.timeZone))} ${now.toISOString().slice(11, 16)}Z`,
+    });
     if (meta.person !== null && meta.channel !== Channel.email && words !== "") scope.effects.remember.push(`Said: "${words}"`);
   }
   // PRV-3: an email's words never leave the step; only the shop and date recorded by the tool remain.
   const toolCalls = meta.channel === Channel.email ? scope.toolCalls.map((c) => ({ tool: c.tool, input: "[email]", output: c.output })) : scope.toolCalls;
   return { ...result, effects: scope.effects, toolCalls };
+}
+
+async function dropPhoto(messageId: string): Promise<void> {
+  const rt = jobRuntime();
+  const m = await rt.system("job").jobs.message({ id: messageId });
+  if (m?.attachments.some((a) => a.kind === AttachmentKind.image) === true) rt.photos.drop(m.dedupeKey);
 }
 
 /** HOU-170: a failed re-plan is on the job's record, beside the tools that succeeded; it is being retried. */
@@ -124,6 +166,8 @@ async function handleMessageImpl(messageId: string): Promise<void> {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
+  // RTN-2: the photo is let go as soon as its job is over, read or not.
+  await DBOS.runStep(async () => dropPhoto(messageId), { name: "drop-photo" });
   if (meta.redact) await DBOS.runStep(async () => rt.system("PRV-3/PRV-5").jobs.redactMessage({ id: messageId }), { name: "redact" });
   await DBOS.runStep(
     async () =>

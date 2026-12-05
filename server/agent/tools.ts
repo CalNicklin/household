@@ -6,6 +6,7 @@ import { inQuietHours } from "../rules/budget.ts";
 import { adultsOf, contextLine, eventsOn } from "../rules/day.ts";
 import { parseOrder } from "../rules/orders.ts";
 import { reminderFor, reminderWhen, retimeWhen } from "../rules/remind.ts";
+import { readChange, readRoutine, routinesWords, routineTitles, routineWords, waitingSince, whichRoutine } from "../rules/routine.ts";
 import { guessTags } from "../rules/tags.ts";
 import { dayIn, daysIn } from "../rules/when.ts";
 import { addLocalDays, atLocal, clock, localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
@@ -24,6 +25,9 @@ const NOTHING_PRESSING = { title: "Nothing pressing today", why: "No rule, calen
  * changes only through change_reminder or cancel_reminder, which find the one the person named.
  */
 export const TAP_A_REMINDER = "Nothing was changed: a reminder is done or put off by tapping it. Ask to change its time or cancel it instead.";
+
+/** RTN-1: the question that follows what the house understood, or a change to it. */
+const saveOrChange = (n: number) => `Shall I save ${n === 1 ? "it" : "them"}, or is there anything to change?`;
 
 /** The household's tools. Each runs as the agent actor for this job's person (PRV-1 is enforced by the routers). */
 export function houseTools(scope: JobScope) {
@@ -317,9 +321,97 @@ export function houseTools(scope: JobScope) {
     }),
   });
 
+  /**
+   * RTN-1: this person's routines waiting for a reply, as the chat read them back. Never ones this
+   * message asked for: those are read back first, and only a later reply saves, changes or drops them.
+   */
+  const waitingRoutines = async () => {
+    if (scope.person === null) return [];
+    const waiting = await api.backlog.pendingRoutines({ owner: scope.person, since: waitingSince(today(), tz) });
+    return waiting.filter((r) => r.sourceMessage !== scope.messageId);
+  };
+  const NOTHING_WAITING = "There's nothing waiting to be saved. Tell me what you'd like to do regularly and I'll schedule it.";
+  // A photo's words are never a yes, a no or a change: only the person's own reply is (RTN-1).
+  const PHOTO_IS_NOT_A_REPLY = "I've read the photo, but it can't answer for you: reply in the chat to save, change or drop what's waiting.";
+
+  /**
+   * RTN-1: things someone wants to do regularly for themselves. The model passes each one's words as
+   * said or written; rules read how often, how long and when (server/rules/routine.ts). They are kept as
+   * drafts and read back in the chat; nothing is saved until the person says yes (save_routines).
+   */
+  const scheduleRoutines = createTool({
+    id: "schedule_routines",
+    description:
+      "Something someone wants to do regularly for themselves (guitar practice, a training plan, a bike ride), asked to be scheduled or done weekly, from their words or a photo of a written list or plan. `routines` has one entry per routine, in their words or as written, with whatever they said about how often, how long and when ('guitar practice, three times a week, about 30 minutes'). Never work out the numbers yourself; never capture or remind instead.",
+    // limit: routinesPerMessage
+    inputSchema: z.object({ routines: z.array(z.string().min(1)).min(1).max(Limits.routinesPerMessage.value) }),
+    execute: record("schedule_routines", async (input: { routines: string[] }) => {
+      // PRV-1: an email carries someone else's words, never a person's own ask.
+      if (scope.person === null || fromEmail()) return { drafted: 0, ids: [], say: "" };
+      const parts = input.routines.map(readRoutine).filter((r) => r !== null);
+      if (parts.length === 0) return { drafted: 0, ids: [], say: 'I couldn\'t tell what to schedule. Say what it is and how often, like "guitar, three times a week".' };
+      const drafts = await api.backlog.draftRoutines({ routines: parts, createdVia: scope.channel, sourceMessage: scope.messageId });
+      return { drafted: drafts.length, ids: drafts.map((d) => d.id), say: `Here's what I understood: ${routinesWords(drafts)}. ${saveOrChange(drafts.length)}` };
+    }),
+  });
+
+  /** RTN-1: a change to a routine waiting to be saved, said in the chat. Rules read which one and what changes. */
+  const changeRoutine = createTool({
+    id: "change_routine",
+    description:
+      "Only while 'Routines waiting to save' is shown, when they change something about one of them: 'make guitar four times a week', '45 minutes', 'evenings only', 'not at weekends', 'call it scales'. `change` is their words; `which` is the routine's name if they said one. Never work out the change yourself.",
+    inputSchema: z.object({ change: z.string().min(1), which: z.string().nullable().optional() }),
+    execute: record("change_routine", async (input: { change: string; which?: string | null | undefined }) => {
+      if (fromEmail()) return { changed: false, say: "" };
+      if (scope.withPhoto) return { changed: false, say: PHOTO_IS_NOT_A_REPLY };
+      const waiting = await waitingRoutines();
+      if (waiting.length === 0) return { changed: false, say: NOTHING_WAITING };
+      const routine = whichRoutine(`${input.which ?? ""} ${input.change}`, waiting);
+      if (routine === null) return { changed: false, say: `Which one? ${routineTitles(waiting).replace(/ and ([^,]*)$/, " or $1")}.` };
+      const change = readChange(input.change, routine);
+      if (change === null) return { changed: false, say: 'I couldn\'t tell what to change. Say something like "four times a week", "45 minutes" or "evenings only".' };
+      const updated = await api.backlog.setRoutine({ id: routine.id, ...change, sourceMessage: scope.messageId });
+      return { changed: true, id: updated.id, say: `Changed: ${updated.title}, ${routineWords(updated)}. ${saveOrChange(waiting.length)}` };
+    }),
+  });
+
+  /** RTN-1: "yes": the routines waiting to be saved become this person's routines. */
+  const saveRoutinesTool = createTool({
+    id: "save_routines",
+    description: "Only while 'Routines waiting to save' is shown, when they say yes to them: 'yes', 'save them', 'looks good', 'that's right'.",
+    inputSchema: z.object({}),
+    execute: record("save_routines", async () => {
+      if (fromEmail()) return { saved: 0, say: "" };
+      if (scope.withPhoto) return { saved: 0, say: PHOTO_IS_NOT_A_REPLY };
+      const waiting = await waitingRoutines();
+      if (waiting.length === 0) return { saved: 0, say: NOTHING_WAITING };
+      const saved = await api.backlog.saveRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });
+      return { saved: saved.length, ids: saved.map((r) => r.id), say: `Saved as your routine${saved.length === 1 ? "" : "s"}: ${routineTitles(saved)}.` };
+    }),
+  });
+
+  /** RTN-1: "no": the routines waiting to be saved are turned down, and nothing is saved. */
+  const discardRoutinesTool = createTool({
+    id: "discard_routines",
+    description: "Only while 'Routines waiting to save' is shown, when they say no to them: 'no', 'not these', 'forget it', 'don't save them'.",
+    inputSchema: z.object({}),
+    execute: record("discard_routines", async () => {
+      if (fromEmail()) return { discarded: 0, say: "" };
+      if (scope.withPhoto) return { discarded: 0, say: PHOTO_IS_NOT_A_REPLY };
+      const waiting = await waitingRoutines();
+      if (waiting.length === 0) return { discarded: 0, say: NOTHING_WAITING };
+      await api.backlog.discardRoutines({ ids: waiting.map((r) => r.id), sourceMessage: scope.messageId });
+      return { discarded: waiting.length, say: `OK, I haven't saved ${waiting.length === 1 ? "it" : "them"}.` };
+    }),
+  });
+
   return {
     capture,
     remind,
+    schedule_routines: scheduleRoutines,
+    change_routine: changeRoutine,
+    save_routines: saveRoutinesTool,
+    discard_routines: discardRoutinesTool,
     change_reminder: changeReminderTool,
     cancel_reminder: cancelReminderTool,
     shop,

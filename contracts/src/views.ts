@@ -22,7 +22,8 @@ import {
   zWellbeingIdea,
   zWellbeingScore,
 } from "./domain.ts";
-import { zExchangeState } from "./enums.ts";
+import { zExchangeState, zPhotoMediaType } from "./enums.ts";
+import { Limits } from "./limits.ts";
 import { zIsoDateTime, zLocalDate } from "./message.ts";
 
 export const zMe = z.object({ person: z.string(), name: z.string(), healthOwner: z.boolean() });
@@ -124,6 +125,14 @@ export const zAppMessageInput = z.object({
   value: z.string().optional(),
   /** Set when the text came from speech (MOM-8). */
   spoken: z.boolean().optional(),
+  /** RTN-1: a photo to read (a written list, a training plan), base64. RTN-2: it is read at the edge and never stored. */
+  photo: z
+    .object({
+      mediaType: zPhotoMediaType,
+      // limit: maxPhotoBytes
+      data: z.base64().max(Math.ceil((Limits.maxPhotoBytes.value * 4) / 3)),
+    })
+    .optional(),
   /** Client-generated id: a retried POST is the same message (CH-4). */
   clientId: z.string(),
 });

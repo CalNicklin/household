@@ -1,9 +1,9 @@
 /** Router inputs (CODE-5). Outputs are the records in domain.ts and blocks.ts. */
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
-import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRuleSpec, zTelegramUserId } from "./domain.ts";
+import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRuleSpec, zTelegramUserId } from "./domain.ts";
 import { LongTool, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
-import { zInboundMessage, zNotifyInput } from "./message.ts";
+import { zInboundMessage, zIsoDateTime, zNotifyInput } from "./message.ts";
 
 export const zIdInput = z.object({ id: z.string() });
 export const zPersonInput = z.object({ person: z.string() });
@@ -43,6 +43,22 @@ export const zBacklogDoneInput = z.object({ id: z.string(), sourceMessage: z.str
 /** CAP-10: open reminders with no time from before `today` become backlog items. */
 export const zRemindersToBacklogInput = z.object({ today: z.iso.date() });
 export const zBacklogSetTagsInput = z.object({ id: z.string(), tags: z.array(zBacklogTag) });
+
+/** RTN-1: the routines the house understood from one message, kept as drafts until their owner saves them. */
+export const zRoutineDraftInput = z.object({
+  routines: z.array(zRoutineParts).min(1),
+  createdVia: zChannel,
+  sourceMessage: z.string(),
+});
+/**
+ * RTN-1: a change to one part of a routine still waiting to be saved, said in the chat ("make it four
+ * times a week"); any part left out is kept. `sourceMessage` is the message that asked for the change.
+ */
+export const zRoutineSetInput = zRoutineParts.partial().extend({ id: z.string(), sourceMessage: z.string() });
+/** RTN-1: save, or turn down, routines waiting to be saved, because their owner said so in `sourceMessage`. */
+export const zRoutineIdsInput = z.object({ ids: z.array(z.string()).min(1), sourceMessage: z.string() });
+/** RTN-1: a person's routines still waiting to be saved: the ones their latest ask since `since` drafted. */
+export const zPendingRoutinesInput = z.object({ owner: z.string(), since: zIsoDateTime });
 export const zPersonExport = z.record(z.string(), z.unknown());
 
 export const zResolveIdentityInput = z.object({ channel: zChannel, address: z.string() });

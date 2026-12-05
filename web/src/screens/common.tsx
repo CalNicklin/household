@@ -2,7 +2,8 @@ import { ActionKind, ActionLabel, type Block, type ConversationView, ExchangeSta
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { BlockHandlers } from "../blocks/BlockRenderer.tsx";
-import { say } from "../data/send.ts";
+import { photoForUpload } from "../data/photo.ts";
+import { say, sayWithPhoto } from "../data/send.ts";
 import { useTRPC } from "../data/trpc.ts";
 import { useUiState } from "../data/ui-state.tsx";
 import { useUndo } from "../data/undo.tsx";
@@ -38,16 +39,27 @@ function useSay() {
   const { flush } = useUndo();
   const queryClient = useQueryClient();
   const newestExchange = useNewestExchange();
-  return (text: string, spoken: boolean) => {
+  return async (text: string, spoken: boolean, photo: File | null) => {
     const ref = about?.ref;
     setAbout(null);
     // HOU-158: a delete still in its Undo window is sent first, so "add milk" after deleting milk adds it.
     // Flushed before marking what they said, so a reminder's Delete (which marks "Delete") never shows in its place.
     const flushed = flush();
-    markSaid(newestExchange(), text);
-    void flushed
-      .then(() => say({ text, ...(ref === undefined ? {} : { ref }), ...(spoken ? { spoken } : {}) }))
-      .then(() => queryClient.invalidateQueries());
+    const input = { text, ...(ref === undefined ? {} : { ref }), ...(spoken ? { spoken } : {}) };
+    if (photo === null) {
+      markSaid(newestExchange(), text);
+      void flushed.then(() => say(input)).then(() => queryClient.invalidateQueries());
+      return true;
+    }
+    // RTN-1: a photo is sent now, never queued (RTN-2); if it can't be, the composer keeps it.
+    const upload = await photoForUpload(photo);
+    const before = newestExchange();
+    const sent = upload !== null && (await flushed.then(() => sayWithPhoto({ ...input, photo: upload })));
+    // What it was about comes back with the words and the photo, to try again.
+    if (!sent) setAbout(about);
+    else markSaid(before, text === "" ? "A photo" : text);
+    await queryClient.invalidateQueries();
+    return sent;
   };
 }
 
