@@ -22,7 +22,7 @@ import {
   zWellbeingIdea,
   zWellbeingScore,
 } from "./domain.ts";
-import { zExchangeState, zModelKeySource, zPhotoMediaType } from "./enums.ts";
+import { zExchangeState, zModelKeySource, zModelProvider, zPhotoMediaType } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zIsoDateTime, zLocalDate } from "./message.ts";
 
@@ -69,6 +69,8 @@ export type ListsView = z.infer<typeof zListsView>;
 /** PLT-12: the house's AI provider key as Settings shows it: never the key, only where it comes from and its last four. */
 export const zModelKeyView = z.object({
   source: zModelKeySource,
+  /** Whose key it is, so Settings can say where to get one. */
+  provider: zModelProvider,
   last4: z.string().nullable(),
   changedAt: zIsoDateTime.nullable(),
   changedBy: z.string().nullable(),

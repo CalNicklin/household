@@ -5,6 +5,7 @@ import {
   ModelKeyCheck,
   ModelKeySource,
   type ModelKeyView,
+  ModelProvider,
   type Rule,
   Urgency,
   UrgencyLabel,
@@ -86,8 +87,19 @@ function HealthEntry() {
 const KEY_ANSWER: Record<ModelKeyCheck, { tone: "suggestion" | "alert"; text: string }> = {
   [ModelKeyCheck.ok]: { tone: "suggestion", text: "Saved. The house uses it from the next message." },
   [ModelKeyCheck.refused]: { tone: "alert", text: "The AI provider refused that key, so nothing changed. Check you copied all of it." },
+  [ModelKeyCheck.rejected]: { tone: "alert", text: "The AI provider knows that key but wouldn't answer with it, so nothing changed. Check the account has credit." },
   [ModelKeyCheck.unreachable]: { tone: "alert", text: "Couldn't reach the AI provider to try that key, so nothing changed. Try again in a minute." },
 };
+
+const KEY_FROM: Record<ModelProvider, string> = {
+  [ModelProvider.anthropic]: "From console.anthropic.com.",
+  [ModelProvider.openai]: "From platform.openai.com.",
+  [ModelProvider.practice]: "From the AI provider's console.",
+};
+
+/** What went wrong when the house couldn't even try the key: too many tries, or no answer at all. */
+const keyFailure = (error: { data?: { code: string } | null | undefined } | null) =>
+  error === null ? null : error.data?.code === "TOO_MANY_REQUESTS" ? "That's a lot of keys tried in the last hour. Wait a while, then try again." : "Couldn't save that, so nothing changed. Try again.";
 
 const keyLine = (key: ModelKeyView) =>
   key.source === ModelKeySource.server
@@ -101,26 +113,30 @@ function ModelKey({ modelKey }: { modelKey: ModelKeyView }) {
   const [key, setKey] = useState("");
   const save = useMutation(
     trpc.setModelKey.mutationOptions({
-      onSuccess: async () => {
+      onSuccess: async ({ result }) => {
+        // A key that didn't work stays in the box to be corrected; a kept one is never shown again.
+        if (result !== ModelKeyCheck.ok) return;
         setKey("");
         await queryClient.invalidateQueries();
       },
     }),
   );
   const answer = save.data === undefined ? null : KEY_ANSWER[save.data.result];
+  const failure = keyFailure(save.error);
   return (
     <Section label="The house's AI key">
       <Card>
         <Text>{keyLine(modelKey)}</Text>
         {modelKey.canChange ? (
           <Form label="Replace the house's AI key" onSubmit={() => save.mutate({ key })}>
-            <Field label="New key" hint="From console.anthropic.com. It's tried first, kept encrypted and never shown again">
+            <Field label="New key" hint={`${KEY_FROM[modelKey.provider]} It's tried first, kept encrypted and never shown again`}>
               <TextInput label="New key" type="password" value={key} onChange={setKey} autoComplete="off" name="model-key" />
             </Field>
             <Button type="submit" variant="primary" disabled={key.trim().length < 8 || save.isPending}>
               {save.isPending ? "Trying it…" : "Try and save"}
             </Button>
             {answer === null ? null : <Text tone={answer.tone}>{answer.text}</Text>}
+            {failure === null ? null : <Text tone="alert">{failure}</Text>}
           </Form>
         ) : (
           <Text tone="muted" small>

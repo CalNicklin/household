@@ -577,6 +577,8 @@ export const zModelKeySource = z.enum(ModelKeySource);
 export const ModelKeyCheck = {
   ok: "ok",
   refused: "refused",
+  /** The provider knows the key but won't take a request with it (no credit left, say). */
+  rejected: "rejected",
   unreachable: "unreachable",
 } as const;
 export type ModelKeyCheck = ValueOf<typeof ModelKeyCheck>;

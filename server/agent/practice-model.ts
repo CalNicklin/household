@@ -12,7 +12,7 @@ import {
   type LanguageModelV4StreamPart,
   type LanguageModelV4Usage,
 } from "@ai-sdk/provider";
-import { Practice } from "@household/contracts";
+import { Limits, Practice } from "@household/contracts";
 import { guessTags } from "../rules/tags.ts";
 
 type Call = { tool: string; input: Record<string, unknown> };
@@ -295,10 +295,19 @@ function decide(options: LanguageModelV4CallOptions): { content: LanguageModelV4
   };
 }
 
-/** PLT-12: the practice model refuses the practice household's "refused" key, as a provider refuses a bad one (401). */
-function refuseBadKey(apiKey: string | null): void {
-  if (apiKey !== Practice.modelKeys.refused) return;
-  throw new APICallError({ message: "invalid x-api-key", url: "practice://model", requestBodyValues: {}, statusCode: 401, isRetryable: false });
+/**
+ * PLT-12: the practice model answers the practice household's keys as a provider would: "refused" with a
+ * 401; "no credit" with a 400; "revoked" with a 401 once in use, though it passed when an adult tried it
+ * (the key check is the only call that asks for so few tokens).
+ */
+function refuseBadKey(apiKey: string | null, options: LanguageModelV4CallOptions): void {
+  const tried = options.maxOutputTokens === Limits.modelKeyCheckTokens.value;
+  if (apiKey === Practice.modelKeys.refused || (apiKey === Practice.modelKeys.revoked && !tried)) {
+    throw new APICallError({ message: "invalid x-api-key", url: "practice://model", requestBodyValues: {}, statusCode: 401, isRetryable: false });
+  }
+  if (apiKey === Practice.modelKeys.noCredit) {
+    throw new APICallError({ message: "Your credit balance is too low to access the API.", url: "practice://model", requestBodyValues: {}, statusCode: 400, isRetryable: false });
+  }
 }
 
 export function practiceModel(modelId: string, apiKey: string | null = null): LanguageModelV4 {
@@ -308,12 +317,12 @@ export function practiceModel(modelId: string, apiKey: string | null = null): La
     modelId,
     supportedUrls: {},
     async doGenerate(options) {
-      refuseBadKey(apiKey);
+      refuseBadKey(apiKey, options);
       const { content, finishReason } = decide(options);
       return { content, finishReason, usage: zeroUsage(40, 10), warnings: [] };
     },
     async doStream(options) {
-      refuseBadKey(apiKey);
+      refuseBadKey(apiKey, options);
       const { content, finishReason } = decide(options);
       const parts: LanguageModelV4StreamPart[] = [{ type: "stream-start", warnings: [] }];
       for (const c of content) {

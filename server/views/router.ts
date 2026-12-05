@@ -1,5 +1,6 @@
 import {
   ActorKind,
+  Limits,
   ModelKeyCheck,
   ModelKeySource,
   type ModelKeyView,
@@ -59,8 +60,9 @@ async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> 
   const people = await api.household.people();
   const status = await api.household.modelKeyStatus();
   const canChange = people.find((p) => p.id === person)?.role === PersonRole.adult;
-  if (status === null) return { source: ModelKeySource.server, last4: null, changedAt: null, changedBy: null, canChange };
-  return { source: ModelKeySource.settings, last4: status.last4, changedAt: status.changedAt, changedBy: people.find((p) => p.id === status.changedBy)?.name ?? null, canChange };
+  const provider = rt.env.MODEL_PROVIDER;
+  if (status === null) return { source: ModelKeySource.server, provider, last4: null, changedAt: null, changedBy: null, canChange };
+  return { source: ModelKeySource.settings, provider, last4: status.last4, changedAt: status.changedAt, changedBy: people.find((p) => p.id === status.changedBy)?.name ?? null, canChange };
 }
 
 /**
@@ -69,6 +71,17 @@ async function modelKeyView(rt: Runtime, person: string): Promise<ModelKeyView> 
  */
 export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
   const me = (person: string) => rt.as({ kind: ActorKind.person, person });
+  // PLT-12: each try of a new AI key is a real provider call, so each person gets a few an hour.
+  const keyTries = new Map<string, number[]>();
+  const mayTryKey = (person: string): boolean => {
+    const now = rt.ports.clock.now().getTime();
+    const recent = (keyTries.get(person) ?? []).filter((t) => now - t < 3_600_000);
+    // limit: modelKeyChecksPerHour
+    const allowed = recent.length < Limits.modelKeyChecksPerHour.value;
+    if (allowed) recent.push(now);
+    keyTries.set(person, recent);
+    return allowed;
+  };
   return router({
     me: personProcedure.output(zMe).query(async ({ ctx }) => {
       const people = await rt.system("views").household.people();
@@ -97,6 +110,7 @@ export function viewsRouter(rt: Runtime, hooks: ViewHooks) {
       .mutation(async ({ ctx, input }) => {
         const people = await rt.system("views").household.people();
         if (people.find((p) => p.id === ctx.actor.person)?.role !== PersonRole.adult) throw new TRPCError({ code: "FORBIDDEN", message: "PLT-12: only an adult can change the house's AI key" });
+        if (!mayTryKey(ctx.actor.person)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLT-12: too many keys tried in the last hour" });
         const result = await hooks.checkModelKey(input.key);
         if (result === ModelKeyCheck.ok) await me(ctx.actor.person).household.storeModelKey({ sealed: sealText(rt.env.STORAGE_KEY, input.key), last4: input.key.slice(-4) });
         return { result };

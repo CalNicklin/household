@@ -23,16 +23,28 @@ export function languageModel(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, api
 }
 
 /** PLT-12: the provider refused the key (401 or 403), however deep the agent framework wrapped the error. */
-export function isKeyRefused(error: unknown): boolean {
+function providerStatus(error: unknown): number | null {
   for (let e: unknown = error, depth = 0; e !== null && e !== undefined && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
-    if (APICallError.isInstance(e) && (e.statusCode === 401 || e.statusCode === 403)) return true;
+    if (APICallError.isInstance(e)) return e.statusCode ?? null;
   }
-  return false;
+  return null;
+}
+
+export function isKeyRefused(error: unknown): boolean {
+  const status = providerStatus(error);
+  return status === 401 || status === 403;
+}
+
+/** The provider answered no to the request itself (no credit, a bad request): not a network or rate problem, and not the key. */
+function isRequestRejected(error: unknown): boolean {
+  const status = providerStatus(error);
+  return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /**
- * PLT-12: try a key before the house keeps it: ask the configured model for one token. A refusal is
- * the provider saying no; anything else that fails (network, outage) means it couldn't be checked.
+ * PLT-12: try a key before the house keeps it: ask the configured model for a few tokens. A 401/403 is
+ * the provider refusing the key; another 4xx is it refusing the request (no credit left, say); anything
+ * else that fails (network, outage, rate limit) means it couldn't be checked.
  */
 export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">, apiKey: string): Promise<ModelKeyCheck> {
   try {
@@ -43,7 +55,8 @@ export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">,
     });
     return ModelKeyCheck.ok;
   } catch (error) {
-    return isKeyRefused(error) ? ModelKeyCheck.refused : ModelKeyCheck.unreachable;
+    if (isKeyRefused(error)) return ModelKeyCheck.refused;
+    return isRequestRejected(error) ? ModelKeyCheck.rejected : ModelKeyCheck.unreachable;
   }
 }
 
