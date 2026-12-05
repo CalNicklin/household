@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from "react";
+import { type RefObject, useId, useRef, useState } from "react";
 import { Button } from "./controls.tsx";
-import { CloseIcon, MicIcon, SendIcon } from "./icons.tsx";
+import { CameraIcon, CloseIcon, MicIcon, SendIcon } from "./icons.tsx";
 
 type RecognitionResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
 type RecognitionError = { error?: string };
@@ -36,6 +36,7 @@ const MIC_LINES = {
   missing: "Voice isn't available in this browser. Tap the keyboard's mic to dictate instead.",
   blocked: "The microphone is turned off for this app. Allow it in Settings, or tap the keyboard's mic.",
   unheard: "Couldn't hear that — try the keyboard's mic.",
+  photoFailed: "Couldn't send the photo. Try again.",
 } as const;
 type MicLine = keyof typeof MIC_LINES;
 
@@ -52,7 +53,8 @@ function lineForError(code: string | undefined): MicLine {
 /**
  * Always present: type or talk, the same way in (MOM-8). Speech becomes text and is sent exactly
  * like typing, flagged `spoken`. HOU-159: with text in the box the button is Send; with the box
- * empty it is the mic, and the mic always says what it is doing or why it can't.
+ * empty it is the mic, and the mic always says what it is doing or why it can't. RTN-1: the camera
+ * adds a photo (a written list, a training plan) to send with the words, or on its own.
  */
 export function Composer({
   placeholder,
@@ -65,7 +67,8 @@ export function Composer({
   label?: string;
   about: string | null;
   onClearAbout: () => void;
-  onSend: (text: string, spoken: boolean) => void;
+  /** Resolves false when a message with a photo couldn't be sent; the photo stays to try again. */
+  onSend: (text: string, spoken: boolean, photo: File | null) => Promise<boolean>;
 }) {
   const id = useId();
   const noteId = useId();
@@ -73,12 +76,13 @@ export function Composer({
   const [line, setLine] = useState<MicLine | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<Recognition | null>(null);
+  const { photo, pick, sendWith } = usePhoto(onSend, setLine, input);
 
   const send = (value: string, spoken: boolean) => {
     const trimmed = value.trim();
-    if (trimmed === "") return;
-    onSend(trimmed, spoken);
+    if (trimmed === "" && photo === null) return;
     setText("");
+    sendWith(trimmed, spoken);
   };
 
   const giveUp = (why: MicLine) => {
@@ -136,7 +140,7 @@ export function Composer({
   };
 
   const listening = line === "listening";
-  const hasText = text.trim() !== "";
+  const hasText = text.trim() !== "" || photo !== null;
 
   return (
     <form
@@ -150,6 +154,7 @@ export function Composer({
         <label htmlFor={id} className="ds-visually-hidden">
           {label}
         </label>
+        <PhotoPicker photo={photo} onChange={pick} />
         {about === null ? null : (
           <span className="ds-composer__about">
             About: {about}
@@ -187,6 +192,67 @@ export function Composer({
         {line === null ? "" : MIC_LINES[line]}
       </p>
     </form>
+  );
+}
+
+/**
+ * RTN-1: the photo waiting to go with the next message. It is sent with the words, and comes back to
+ * try again if it couldn't be sent.
+ */
+function usePhoto(
+  onSend: (text: string, spoken: boolean, photo: File | null) => Promise<boolean>,
+  setLine: (line: MicLine | null) => void,
+  input: RefObject<HTMLInputElement | null>,
+) {
+  const [photo, setPhoto] = useState<File | null>(null);
+  const pick = (file: File | null) => {
+    setPhoto(file);
+    setLine(null);
+    if (file !== null) input.current?.focus();
+  };
+  const sendWith = (text: string, spoken: boolean) => {
+    const sending = photo;
+    setPhoto(null);
+    void onSend(text, spoken, sending).then((sent) => {
+      if (sent || sending === null) return sent;
+      setPhoto(sending);
+      setLine("photoFailed");
+      return sent;
+    });
+  };
+  return { photo, pick, sendWith };
+}
+
+/** RTN-1: the camera, and the photo waiting to go with the next message. */
+function PhotoPicker({ photo, onChange }: { photo: File | null; onChange: (file: File | null) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={picker}
+        className="ds-visually-hidden"
+        type="file"
+        accept="image/*"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          e.target.value = "";
+          if (file !== null) onChange(file);
+        }}
+      />
+      <Button variant="link" label="Add a photo" onClick={() => picker.current?.click()}>
+        <CameraIcon size={22} tone="muted" />
+      </Button>
+      {photo === null ? null : (
+        <span className="ds-composer__about">
+          Photo attached
+          <Button variant="link" label="Remove the photo" onClick={() => onChange(null)}>
+            <CloseIcon size={14} tone="suggestion" />
+          </Button>
+        </span>
+      )}
+    </>
   );
 }
 

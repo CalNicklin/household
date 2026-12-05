@@ -1,4 +1,4 @@
-import { ActorKind, Domain } from "@household/contracts";
+import { ActorKind, Domain, Limits, type PhotoMediaType } from "@household/contracts";
 import { closePool, connectDomain, type DomainDb } from "./db/index.ts";
 import * as backlog from "./domains/backlog/schema.ts";
 import { backlogRouter } from "./domains/backlog/router.ts";
@@ -67,11 +67,54 @@ type AppRouter = ReturnType<typeof buildAppRouter>;
 const callerFactory = (r: AppRouter) => createCallerFactory(r);
 export type Api = ReturnType<ReturnType<typeof callerFactory>>;
 
+export type HeldPhoto = { bytes: Uint8Array; mediaType: PhotoMediaType };
+
+/**
+ * RTN-1 / RTN-2: a photo sent with a message, held in this process's memory (never in a database or
+ * object storage) under the message's duplicate-check key, from the moment the app's adapter takes it
+ * until its job has shown it to the agent. One whose job never ran is dropped once it is too old, and
+ * the oldest goes first when too many are held, so photos can't pile up.
+ */
+class PhotoHold {
+  readonly #photos = new Map<string, HeldPhoto & { at: number }>();
+  readonly #now: () => number;
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  hold(key: string, photo: HeldPhoto): void {
+    const now = this.#now();
+    // limit: photoHoldMs
+    for (const [k, p] of this.#photos) if (now - p.at > Limits.photoHoldMs.value) this.#photos.delete(k);
+    this.#photos.delete(key);
+    this.#photos.set(key, { ...photo, at: now });
+    // limit: photosHeld
+    while (this.#photos.size > Limits.photosHeld.value) {
+      const oldest = this.#photos.keys().next().value;
+      if (oldest === undefined) break;
+      this.#photos.delete(oldest);
+    }
+  }
+
+  get(key: string): HeldPhoto | null {
+    const p = this.#photos.get(key);
+    // limit: photoHoldMs
+    if (p === undefined || this.#now() - p.at > Limits.photoHoldMs.value) return null;
+    return { bytes: p.bytes, mediaType: p.mediaType };
+  }
+
+  drop(key: string): void {
+    this.#photos.delete(key);
+  }
+}
+
 export type Runtime = {
   env: Env;
   ports: Ports;
   dbs: Dbs;
   bus: LiveBus;
+  /** RTN-2: photos waiting for their job, in memory only. */
+  photos: PhotoHold;
   timeZone: string;
   /** A tRPC caller acting as `actor`: the only way code outside a domain reads or writes it. */
   as(actor: Actor): Api;
@@ -93,6 +136,7 @@ export async function createRuntime(env: Env, ports: Ports): Promise<Runtime> {
     ports,
     dbs,
     bus,
+    photos: new PhotoHold(() => ports.clock.now().getTime()),
     timeZone,
     as,
     system: (reason) => as({ kind: ActorKind.system, reason }),

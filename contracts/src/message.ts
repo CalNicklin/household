@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AttachmentKind, zActionKind, zChannel, zDeliveryChannel, zModeKind, zNotificationStatus, zTimerKind, zUrgency } from "./enums.ts";
+import { AttachmentKind, zActionKind, zChannel, zDeliveryChannel, zModeKind, zNotificationStatus, zPhotoMediaType, zTimerKind, zUrgency } from "./enums.ts";
 import { Limits } from "./limits.ts";
 
 export const zIsoDateTime = z.iso.datetime({ offset: true });
@@ -24,9 +24,14 @@ export const zAudioAttachment = z.object({
   transcript: z.string(),
 });
 
+/**
+ * RTN-1: a photo came with this message (a written list, a training plan). RTN-2: the image is never
+ * stored. The app's adapter holds its bytes in memory, under the message's duplicate-check key, only
+ * until the job has shown it to the agent; what is kept is what the agent read from it.
+ */
 export const zImageAttachment = z.object({
   kind: z.literal(AttachmentKind.image),
-  key: z.string(),
+  mediaType: zPhotoMediaType,
 });
 
 /** PRV-3: only the facts of an order confirmation cross the edge, never the email. */

@@ -9,6 +9,7 @@ import { cachedInstructions, costMicros, languageModel, type TokenUsage } from "
 import { chosenGap, gapReason, noGapSay, pencilPrompt } from "./pencil-gap.ts";
 import { askedForMore, clampReply } from "./reply.ts";
 import { respond } from "./respond.ts";
+import type { HeldPhoto } from "../runtime.ts";
 import type { JobScope } from "./scope.ts";
 import { houseTools } from "./tools.ts";
 
@@ -22,11 +23,13 @@ Every message is from one of the household's adults. Decide what they mean and c
 - "if I do one thing, what should it be?", "what should I prioritise today?" → what_now, then answer with that ONE thing and its reason. Never a list. Never ask a question first.
 - "Cal can do it", "move this to tomorrow", "done", "not today" → hand_over / move_to_tomorrow / respond, using the About ref for "this"
 - "Hannah's doing Thursday" → sitter_booked
+- something they want to do regularly for themselves, asked to be scheduled or done weekly ("schedule guitar practice three times a week, about 30 minutes", "I want to get out on my bike twice a week"), or a photo of a written list or training plan they ask you to schedule → schedule_routines, never capture or remind. Pass each routine's words as they said or wrote them, one per routine, with whatever they said about how often, how long and when; never work out the numbers yourself. A photo with no words of theirs that lists regular activities means schedule them.
+- only when "Routines waiting to save" is shown: yes to them ("yes", "save them", "looks good") → save_routines; no ("no", "not these", "forget it") → discard_routines; a change to one ("make guitar four times a week", "evenings only", "call it scales") → change_routine with their words, and which one if they named it. Never these three without that line.
 - an order confirmation email → record_arrival with the shop and date only
 Reply in at most three short sentences unless they ask for more. Plain, warm, no exclamation marks, no health talk, nothing about how they are feeling.
 Only say something is done when the tool says it is done, and say what every tool you called did: never that you couldn't change something a tool changed. Only offer what your tools can do: you can set, move, re-time and cancel reminders; you cannot change calendar events. For shopping say what the shop tool says, never that it has been added. Never explain which tool you chose.
 Refer to people by name. Never guess anyone's pronouns.
-Never mention anything you were not told in this message, the About line or the Memory line.`;
+Never mention anything you were not told in this message, the About line, the Memory line or the Routines waiting line.`;
 
 /** "Pencil it in" looks for a gap over the coming week, as a backlog pick does (PRO-6). */
 const PENCIL_DAYS = 7;
@@ -57,7 +60,8 @@ export class HouseAgent {
   }
 
   /** A message in words: the model decides which tools to call and words the reply. */
-  async respond(input: { text: string; personName: string; channel: string; about: { ref: string; title: string } | null; memory: string[]; when: string }): Promise<AgentResult> {
+  async respond(input: { text: string; personName: string; channel: string; about: { ref: string; title: string } | null; memory: string[]; photo?: HeldPhoto | null; waiting?: string | null; when: string }): Promise<AgentResult> {
+    const photo = input.photo ?? null;
     const prompt = [
       `Person: ${input.personName}`,
       `Channel: ${input.channel}`,
@@ -65,12 +69,17 @@ export class HouseAgent {
       input.about === null ? null : `About: ${input.about.title}`,
       input.about === null ? null : `About ref: ${input.about.ref}`,
       input.memory.length === 0 ? null : `Memory: ${input.memory.join(" | ")}`,
+      input.waiting === undefined || input.waiting === null ? null : `Routines waiting to save: ${input.waiting}`,
+      photo === null ? null : "Photo: attached; read it as their own words.",
       `Message: ${input.text}`,
     ]
       .filter((l) => l !== null)
       .join("\n");
+    // RTN-1: a photo goes to the model with the words, and nowhere else (RTN-2).
+    const message =
+      photo === null ? prompt : [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }, { type: "image" as const, image: photo.bytes, mimeType: photo.mediaType }] }];
     // limit: agentMaxSteps
-    const result = await this.#agent.generate(prompt, { maxSteps: Limits.agentMaxSteps.value });
+    const result = await this.#agent.generate(message, { maxSteps: Limits.agentMaxSteps.value });
     const usage = tokensOf(result.usage);
     const intent = this.#scope.toolCalls.map((c) => c.tool).join("+") || "chat";
     return { reply: clampReply(result.text, askedForMore(input.text)), inputTokens: usage.input, outputTokens: usage.output, costMicros: costMicros(this.#model, usage), intent };

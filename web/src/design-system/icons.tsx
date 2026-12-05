@@ -95,3 +95,13 @@ export function BellIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** RTN-1: send a photo of a written list or plan. */
+export function CameraIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </Svg>
+  );
+}

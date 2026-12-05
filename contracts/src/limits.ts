@@ -22,6 +22,11 @@ export type LimitReason = keyof typeof LimitReason;
 type Limit = { readonly value: number; readonly reason: LimitReason; readonly note: string };
 
 export const Limits = {
+  maxPhotoBytes: { value: 5 * 1024 * 1024, reason: "PROVIDER_HARD_LIMIT", note: "RTN-1: one photo sent from the app to be read. Anthropic refuses an image over 5 MB (https://docs.claude.com/en/docs/build-with-claude/vision); the app shrinks a phone photo to well under that first." },
+  routinesPerMessage: { value: 12, reason: "OWASP_LLM06", note: "RTN-1: routines one message (or one photo of a plan) can draft; a week's training plan is a handful, so twelve bounds what one message can write." },
+  photoMaxEdgePx: { value: 1568, reason: "PROVIDER_HARD_LIMIT", note: "RTN-1: the app shrinks a photo's long edge to this before sending; Anthropic scales anything larger down to about this anyway (https://docs.claude.com/en/docs/build-with-claude/vision), so sending more only costs upload time." },
+  photoHoldMs: { value: 600_000, reason: "OWASP_API4", note: "RTN-1 / RTN-2: how long a photo's bytes are held in memory for its job. A job reads it within seconds; one whose job never ran is dropped after ten minutes so photos can't pile up in memory." },
+  photosHeld: { value: 8, reason: "OWASP_API4", note: "RTN-1 / RTN-2: photos held in memory at once, at most 5 MB each; two people sending a few at a time fit, and the oldest goes first past this." },
   maxInboundTextChars: { value: 4000, reason: "OWASP_LLM10", note: "An inbound message is a thought, not a document; bounds prompt size per message." },
   agentMaxSteps: { value: 6, reason: "OWASP_LLM06", note: "Bounds how many tool calls one job can make (excessive agency, unbounded consumption)." },
   replyMaxSentences: { value: 3, reason: "VERIFICATION", note: "MOM-9: never more than three sentences unless you ask for more." },

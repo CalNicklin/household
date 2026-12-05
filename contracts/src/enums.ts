@@ -241,6 +241,61 @@ export const ReminderStatus = {
 export type ReminderStatus = ValueOf<typeof ReminderStatus>;
 export const zReminderStatus = z.enum(ReminderStatus);
 
+/**
+ * RTN-1: something a person does regularly for themselves (guitar practice, a training plan, a bike
+ * ride). A draft is what the house understood from their words or photo, shown to them before saving;
+ * it becomes active only when they save it, and a draft they turn down is discarded.
+ */
+export const RoutineStatus = {
+  draft: "draft",
+  active: "active",
+  discarded: "discarded",
+} as const;
+export type RoutineStatus = ValueOf<typeof RoutineStatus>;
+export const zRoutineStatus = z.enum(RoutineStatus);
+
+/** RTN-1: when a routine's sessions can happen. With none, any free time suits it. */
+export const RoutineCondition = {
+  daylight: "daylight",
+  dry: "dry",
+  mornings: "mornings",
+  evenings: "evenings",
+  weekdays: "weekdays",
+  weekends: "weekends",
+} as const;
+export type RoutineCondition = ValueOf<typeof RoutineCondition>;
+export const zRoutineCondition = z.enum(RoutineCondition);
+
+export const RoutineConditionLabel: Record<RoutineCondition, string> = {
+  [RoutineCondition.daylight]: "In daylight",
+  [RoutineCondition.dry]: "Dry weather",
+  [RoutineCondition.mornings]: "Mornings",
+  [RoutineCondition.evenings]: "Evenings",
+  [RoutineCondition.weekdays]: "Weekdays",
+  [RoutineCondition.weekends]: "Weekends",
+};
+
+/** RTN-1: the photo types the app sends and a model can read (the app re-encodes anything else as JPEG). */
+export const PhotoMediaType = {
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+} as const;
+export type PhotoMediaType = ValueOf<typeof PhotoMediaType>;
+export const zPhotoMediaType = z.enum(PhotoMediaType);
+
+/** RTN-1: how often a routine can be asked for: once a week up to every day. */
+export const RoutineTimesPerWeek = { min: 1, max: 7 } as const;
+/** RTN-1: a session's length, in minutes, and the step the one-tap fix moves it by. */
+export const RoutineMinutes = { min: 15, max: 240, step: 15 } as const;
+
+/** RTN-1: one tap on + or − moves a length to the next step of 15 minutes up or down ("20 min" → 30 or 15). */
+export function stepRoutineMinutes(minutes: number, direction: 1 | -1): number {
+  const step = RoutineMinutes.step;
+  const next = direction === 1 ? Math.floor(minutes / step) * step + step : Math.ceil(minutes / step) * step - step;
+  return Math.min(RoutineMinutes.max, Math.max(RoutineMinutes.min, next));
+}
+
 export const BacklogGroup = {
   soon: "soon",
   waiting: "waiting",

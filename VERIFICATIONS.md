@@ -61,14 +61,14 @@ On a hard day the app makes the day smaller instead of moving things around, and
 
 Things you want to do regularly for yourself, like guitar practice, a training plan or getting out on the bike, are told to the app once. It finds them a place in your week and keeps finding one when the week changes.
 
-- [ ] RTN-1 **(gate)** In the app's chat, type or say what you want to do regularly ("guitar practice, three times a week, about 30 minutes"), or send a photo of a written list or training plan, and ask it to schedule them. Each one becomes a routine for you: what it is, how many times a week, how long, and any condition (daylight, dry weather, evenings only). Before saving, it shows what it understood, and one tap fixes any part.
+- [ ] RTN-1 **(gate)** In the app's chat, type or say what you want to do regularly ("guitar practice, three times a week, about 30 minutes"), or send a photo of a written list or training plan, and ask it to schedule them. Each one becomes a routine for you: what it is, how many times a week, how long, and any condition (daylight, dry weather, evenings only). It all happens in the chat: the house says what it understood, you change any part or say yes by replying, and nothing is saved until you say yes.
 - [ ] RTN-2 A photo is read once. Only the words it found are kept; the image itself is never stored.
 - [ ] RTN-3 Each week, every routine's sessions are placed in your own free time: never on top of something in your calendar, never on a slow, sick or away day, never in quiet hours, and only where its conditions are met. Rules decide which gaps are allowed; the AI only chooses among them (PRO-8). If a session can't be placed this week, the app says so once and doesn't place it.
 - [ ] RTN-4 A placed session is put on your own Google calendar as an event marked as made by the app, and shows on the home screen and Week like any other event. The app only changes or deletes events it made itself.
 - [ ] RTN-5 Say "I can't do guitar today", or tap Not today on a session, and it moves to the next free time this week that suits it. If there is none, it is skipped for this week. Nothing is ever shown as missed or overdue.
 - [ ] RTN-6 Say how much time you have ("I've only got 45 minutes today", "I'm only free after 7") and today's sessions are fitted into it: what fits stays, the rest move as in RTN-5. The reply says what moved, in no more than three sentences.
 - [ ] RTN-7 If a calendar change takes a session's time, the session moves as in RTN-5 within a minute. If you move or delete a session in your calendar yourself, the app leaves it as you left it.
-- [ ] RTN-8 You can see your routines in one list and pause, change or delete any of them, by tapping or by asking in the chat. Pausing or deleting one removes its future sessions from your calendar.
+- [ ] RTN-8 Ask in the chat to see your routines, or to pause, change or delete any of them. Pausing or deleting one removes its future sessions from your calendar.
 - [ ] RTN-9 Routine sessions don't count towards PRO-6, and are never messaged unless you ask for a reminder (CAP-10).
 
 ## Proactive nudges

@@ -124,8 +124,98 @@ function modeCall(lower: string): Call[] {
   return [];
 }
 
+/**
+ * RTN-1: the practice household's photos are PNGs that carry their words in a `tEXt` chunk keyed
+ * "words" (practice/photo.ts makes them), so reading one is deterministic. A real model reads the image.
+ */
+function practicePhotoWords(bytes: Uint8Array): string | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 8;
+  while (at + 8 <= bytes.length) {
+    const length = view.getUint32(at);
+    const type = new TextDecoder().decode(bytes.subarray(at + 4, at + 8));
+    const data = bytes.subarray(at + 8, at + 8 + length);
+    if (type === "tEXt") {
+      const nul = data.indexOf(0);
+      if (nul > 0 && new TextDecoder().decode(data.subarray(0, nul)) === "words") return new TextDecoder().decode(data.subarray(nul + 1));
+    }
+    at += 12 + length;
+  }
+  return null;
+}
+
+/** The words in the photo a user message carries, if any. */
+function photoWordsOf(content: unknown): string | null {
+  if (!Array.isArray(content)) return null;
+  for (const part of content) {
+    if (typeof part !== "object" || part === null || !("type" in part) || part.type !== "file" || !("data" in part)) continue;
+    const data: unknown = part.data;
+    const inner: unknown = typeof data === "object" && data !== null && "data" in data ? data.data : data;
+    const bytes = typeof inner === "string" ? Buffer.from(inner, "base64") : inner instanceof Uint8Array ? inner : null;
+    if (bytes !== null) return practicePhotoWords(bytes) ?? "";
+  }
+  return null;
+}
+
+// RTN-1: asking for something regular to be scheduled ("schedule guitar three times a week", "twice a week", "every day").
+const ROUTINE_ASK = /\b(?:schedule|routines?|(?:once|twice|\d+\s*x|\d+ times|(?:one|two|three|four|five|six|seven) times)\s+(?:a|per)\s+week|weekly|every (?:day|week|other day|weekday)|daily|on a weekly basis)\b/i;
+const ROUTINE_LEAD = /^(?:please\s+|can you\s+|could you\s+)*(?:schedule|plan|fit|put|book)(?:\s+(?:in|these|this|them|those|that))*(?:\s+(?:for me|for us))?(?:\s+(?:on a weekly basis|weekly|every week|each week))?\s*[:,-]?\s*/i;
+
+// RTN-1: answers to "Shall I save them, or is there anything to change?"
+const ROUTINE_YES = /^(?:yes|yep|yeah|yup|sure|ok(?:ay)?|save(?: (?:it|them|those|that))?|go (?:for it|ahead)|looks (?:good|right)|sounds (?:good|right)|that'?s (?:right|good|it|fine|perfect)|perfect|great)\b/i;
+const ROUTINE_NO = /^(?:no(?:pe)?|not these|not those|forget (?:it|them|that)|cancel(?: (?:it|them|that))?|don'?t (?:save|bother))\b/i;
+const ROUTINE_CHANGE =
+  /\b(?:make|change|set|call it|rename|name it|only|instead|not|no|doesn'?t|times a week|x a week|minutes?|mins?|hours?|weekends?|evenings?|mornings?|weekdays?|daylight|dry|every day|daily|twice|once|any ?time)\b/i;
+
+/** RTN-1: each routine's phrase, from the message or the photo's lines. */
+function routinePhrases(text: string, photo: string | null): string[] {
+  const lines = (photo ?? "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim())
+    .filter((l) => l !== "");
+  if (lines.length > 0) return lines;
+  const rest = text.replace(ROUTINE_LEAD, "").trim();
+  return rest
+    .split(/\n|;|\.\s+/)
+    .flatMap((piece) => {
+      // "guitar three times a week and a bike ride twice a week": two routines when each half says how often.
+      const halves = piece.split(/\s+and\s+/i);
+      return halves.length > 1 && halves.every((h) => ROUTINE_ASK.test(h)) ? halves : [piece];
+    })
+    .map((p) => p.replace(/[.!]+$/, "").trim())
+    .filter((p) => p !== "");
+}
+
+/**
+ * RTN-1: with routines read back and waiting, "yes", "no" and a change are about them; a new "schedule …"
+ * is a new ask. With nothing waiting, a yes or a change to "it" goes to the tool, which says so. Before
+ * reminders and captures, so "schedule guitar three times a week" is never a capture.
+ */
+function routineCall(prompt: string, text: string, photo: string | null): Call | null {
+  if (photo === null) {
+    const waiting = field(prompt, "Routines waiting to save") !== null;
+    const answer = waiting ? answerToWaiting(text) : nothingWaiting(text);
+    if (answer !== null) return answer;
+  }
+  if (/^(?:please\s+)?(?:can you\s+)?remind\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
+  const routines = routinePhrases(text, photo);
+  return routines.length > 0 ? { tool: "schedule_routines", input: { routines } } : null;
+}
+
+function answerToWaiting(text: string): Call | null {
+  if (/^(?:please\s+)?(?:can you\s+)?schedule\b/i.test(text)) return null;
+  if (ROUTINE_YES.test(text)) return { tool: "save_routines", input: {} };
+  if (ROUTINE_NO.test(text)) return { tool: "discard_routines", input: {} };
+  return ROUTINE_CHANGE.test(text) ? { tool: "change_routine", input: { change: text } } : null;
+}
+
+function nothingWaiting(text: string): Call | null {
+  if (/^save (?:it|them|those|that)\b/i.test(text)) return { tool: "save_routines", input: {} };
+  return /^(?:make|change|call) it\b/i.test(text) ? { tool: "change_routine", input: { change: text } } : null;
+}
+
 /** Message text → tool calls. Order matters: the most specific phrasing wins. */
-function practiceIntent(prompt: string): Call[] {
+function practiceIntent(prompt: string, photo: string | null = null): Call[] {
   const text = field(prompt, "Message") ?? "";
   const about = field(prompt, "About ref");
   const channel = field(prompt, "Channel");
@@ -143,6 +233,9 @@ function practiceIntent(prompt: string): Call[] {
     return [{ tool: "move_to_tomorrow", input: { ref: about } }];
   if (about !== null && /^(done|did it|finished|sorted|all done)\b/.test(lower)) return [{ tool: "respond", input: { ref: about, action: "done" } }];
   if (about !== null && /^not (today|now)\b/.test(lower)) return [{ tool: "respond", input: { ref: about, action: "not-today" } }];
+
+  const routine = routineCall(prompt, text, photo);
+  if (routine !== null) return [routine];
 
   const changeReminder = reminderChangeCall(text, about);
   if (changeReminder !== null) return [changeReminder];
@@ -189,7 +282,7 @@ function decide(options: LanguageModelV4CallOptions): { content: LanguageModelV4
     const first = /^- id=(\S+)/m.exec(prompt)?.[1] ?? "none";
     return { content: [{ type: "text", text: first }], finishReason: { unified: "stop", raw: undefined } };
   }
-  const calls = practiceIntent(prompt);
+  const calls = practiceIntent(prompt, user === undefined ? null : photoWordsOf(user.content));
   return {
     content: calls.map((c, i) => ({ type: "tool-call" as const, toolCallId: `call-${i}`, toolName: c.tool, input: JSON.stringify(c.input) })),
     finishReason: { unified: "tool-calls", raw: undefined },

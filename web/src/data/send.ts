@@ -41,6 +41,14 @@ export async function say(input: Omit<AppMessageInput, "clientId">): Promise<voi
   if (await post(message)) writeOutbox(readOutbox().filter((m) => m.clientId !== message.clientId));
 }
 
+/**
+ * RTN-1 / RTN-2: say something with a photo. A photo is never kept, on this device either, so it skips
+ * the outbox: it is sent now or not at all, and false means it wasn't (the composer keeps it to try again).
+ */
+export async function sayWithPhoto(input: Omit<AppMessageInput, "clientId">): Promise<boolean> {
+  return post({ ...input, clientId: crypto.randomUUID() });
+}
+
 export async function flushOutbox(): Promise<void> {
   for (const message of readOutbox()) {
     if (await post(message)) writeOutbox(readOutbox().filter((m) => m.clientId !== message.clientId));
