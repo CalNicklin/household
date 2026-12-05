@@ -41,8 +41,34 @@ describe("PLT-12: what the provider said about a key that didn't work", () => {
     const { result, said } = await tryModelKey(env, k);
     expect(result).toBe(ModelKeyCheck.unreachable);
     expect(said).not.toBeNull();
-    expect(said).not.toContain(k);
-    expect(said).toMatch(/^no status: Cannot connect to API|^no answer: TypeError/);
+    expect(said).toBe("no answer from the provider");
     expect(JSON.stringify(warn.mock.calls)).not.toContain(k);
+  });
+
+  test("[PLT-12] a provider answer that quotes the key has it cut out, on screen and in the log", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const k = key();
+    vi.stubGlobal("fetch", vi.fn(answer(400, "invalid_request_error", `key ${k} is not valid here`)));
+    const { said } = await tryModelKey(env, k);
+    expect(said).toBe("400 invalid_request_error: key … is not valid here");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(k);
+  });
+
+  test("[PLT-12] a connection that fails, quoting the key and the server's network, shows only that there was no answer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const k = key();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED 10.0.0.5:3128 for ${k}`), { code: "ECONNREFUSED" }) });
+      }),
+    );
+    const { result, said } = await tryModelKey(env, k);
+    expect(result).toBe(ModelKeyCheck.unreachable);
+    expect(said).toBe("no answer from the provider");
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain(k);
+    expect(logged).not.toContain("10.0.0.5");
+    expect(logged).toContain("ECONNREFUSED");
   });
 });

@@ -50,28 +50,31 @@ function isOutOfCredit(error: unknown): boolean {
 const zProviderBody = z.object({ error: z.object({ type: z.string() }) });
 const codeOf = (x: unknown) => (typeof x === "object" && x !== null && "code" in x && typeof x.code === "string" ? ` ${x.code}` : "");
 
+const NO_ANSWER = "no answer from the provider";
+
 /**
- * PLT-12: what the provider said, in a line an adult can act on: its status, error type and words for
- * an answer; the error's name and code (never its message) for a call that got none, since a failed
- * header can quote the key. The key itself is cut out wherever it appears.
+ * PLT-12: what the provider said, in a line an adult can act on: its status, error type and words.
+ * A call that got no answer shows only that (`shown`); the server log also gets the error's name and
+ * code, never its message, since a failed header or connection can quote the key or the server's own
+ * network. The key itself is cut out wherever it appears.
  */
-function providerSaid(error: unknown, apiKey: string): string {
-  const e = providerError(error);
-  let said: string;
-  if (e === null) {
-    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
-    said = `no answer: ${error instanceof Error ? error.name : typeof error}${codeOf(error)}${cause === null ? "" : ` (${cause.name}${codeOf(cause)})`}`;
-  } else {
-    let type = "";
-    try {
-      type = ` ${zProviderBody.parse(JSON.parse(e.responseBody ?? "")).error.type}`;
-    } catch {
-      // No JSON body: the status and words say enough.
-    }
-    said = `${e.statusCode ?? "no status"}${type}: ${e.message}`;
-  }
+function providerSaid(error: unknown, apiKey: string): { shown: string; logged: string } {
   // limit: modelKeySaidChars
-  return said.split(apiKey).join("…").slice(0, Limits.modelKeySaidChars.value);
+  const clean = (s: string) => s.split(apiKey).join("…").slice(0, Limits.modelKeySaidChars.value);
+  const e = providerError(error);
+  if (e === null || e.statusCode === undefined) {
+    const err = e ?? error;
+    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : null;
+    return { shown: NO_ANSWER, logged: clean(`${NO_ANSWER}: ${err instanceof Error ? err.name : typeof err}${codeOf(err)}${cause === null ? "" : ` (${cause.name}${codeOf(cause)})`}`) };
+  }
+  let type = "";
+  try {
+    type = ` ${zProviderBody.parse(JSON.parse(e.responseBody ?? "")).error.type}`;
+  } catch {
+    // No JSON body: the status and words say enough.
+  }
+  const said = clean(`${e.statusCode}${type}: ${e.message}`);
+  return { shown: said, logged: said };
 }
 
 /**
@@ -90,9 +93,9 @@ export async function tryModelKey(env: Pick<Env, "MODEL_PROVIDER" | "MODEL_ID">,
     return { result: ModelKeyCheck.ok, said: null };
   } catch (error) {
     const result = isKeyRefused(error) ? ModelKeyCheck.refused : isOutOfCredit(error) ? ModelKeyCheck.rejected : ModelKeyCheck.unreachable;
-    const said = providerSaid(error, apiKey);
-    console.warn(JSON.stringify({ event: "model-key-check", result, said }));
-    return { result, said };
+    const { shown, logged } = providerSaid(error, apiKey);
+    console.warn(JSON.stringify({ event: "model-key-check", result, said: logged }));
+    return { result, said: shown };
   }
 }
 
