@@ -1,0 +1,151 @@
+/**
+ * RTN-3: place a week's routine sessions. The rules give the allowed gaps and choose among them
+ * (server/rules/sessions.ts); this gathers the facts they need and writes what they chose.
+ */
+import { type Block, BlockType, type LocalDate, type Person, Placement, type PlaceSessionsInput, Provenance, type Routine, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
+import { nameOf } from "../rules/day.ts";
+import { allowedSessionGaps, chooseSessions, daysLeft, missingWords, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
+import type { Runtime } from "../runtime.ts";
+import { clock, localDate } from "../time.ts";
+import { gatherFacts } from "./gather.ts";
+
+export type WeekPlacement = { routine: Routine; placed: SessionSlot[]; missing: number };
+
+/**
+ * RTN-3: this week's sessions, from `now` to Sunday, for each of `routines` that has none yet, in the
+ * order given; one owner's sessions never overlap. `write` keeps them (the timer's or the job's own
+ * door); `toldInChat` when the reply says what had no room. Returns what was placed now.
+ */
+export async function placeWeek(rt: Runtime, routines: readonly Routine[], now: Date, toldInChat: boolean, write: (input: PlaceSessionsInput) => Promise<RoutineSession[]>): Promise<WeekPlacement[]> {
+  const api = rt.system("planner");
+  const today = localDate(now, rt.timeZone);
+  const week = weekOf(today);
+  const existing = await api.backlog.routineSessions({ from: week, to: week });
+  const done = new Set(existing.map((s) => s.routine));
+  const todo = routines.filter((r) => !done.has(r.id));
+  if (todo.length === 0) return [];
+  const dates = daysLeft(week, today);
+  const facts = await gatherFacts(rt, today, dates.length);
+  const taken = existing.filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null).map((s) => ({ owner: s.owner, startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" }));
+  const quiet = new Map<string, Quiet>();
+  const placements: WeekPlacement[] = [];
+  for (const routine of todo) {
+    const settings = quiet.get(routine.owner) ?? (await api.household.personSettings({ person: routine.owner }));
+    quiet.set(routine.owner, settings);
+    const gaps = allowedSessionGaps(facts, routine, settings, dates, now, taken.filter((t) => t.owner === routine.owner));
+    const { chosen, missing } = chooseSessions(gaps, routine.timesPerWeek, rt.timeZone);
+    taken.push(...chosen.map((c) => ({ owner: routine.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
+    placements.push({ routine, placed: chosen, missing });
+  }
+  await write({
+    week,
+    placed: placements.flatMap((p) => p.placed.map((s) => ({ routine: p.routine.id, startsAt: s.startsAt, endsAt: s.endsAt }))),
+    unplaced: placements.filter((p) => p.missing > 0).map((p) => ({ routine: p.routine.id, count: p.missing })),
+    toldInChat,
+  });
+  return placements;
+}
+
+const andList = (xs: readonly string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1) ?? ""}`);
+
+/**
+ * RTN-3: what was placed, for the reply to whoever saved the routines, and what had no room (said this
+ * once): "Placed in your free time: today at 18:00 and Saturday at 10:00. No room for it a third time
+ * this week, so it isn't on." With several routines, each is named: "Bike on Wednesday at 18:00; …".
+ */
+export function placedWords(placements: readonly WeekPlacement[], today: LocalDate, timeZone: string): string {
+  const several = placements.length > 1;
+  const times = placements.filter((p) => p.placed.length > 0).map((p) => `${several ? `${p.routine.title} ` : ""}${andList(p.placed.map((x) => sessionWhen(x.startsAt, today, timeZone)))}`);
+  const placed = times.length === 0 ? [] : [`Placed in your free time: ${times.join("; ")}.`];
+  const missing = placements
+    .filter((p) => p.missing > 0)
+    .map((p) => {
+      const it = several ? p.routine.title : "it";
+      const more = p.placed.length === 0 ? "" : ` ${missingWords(p.placed.length, p.missing)}`;
+      return `No room for ${it}${more} this week, so ${p.missing === 1 || p.placed.length === 0 ? "it isn't" : "they aren't"} on.`;
+    });
+  return [...placed, ...missing].join(" ");
+}
+
+/** RTN-3: the weeks a run of days from `from` to `to` touches, as `routineSessions` reads them. */
+export function sessionWeeks(from: LocalDate, to: LocalDate): { from: LocalDate; to: LocalDate } {
+  return { from: weekOf(from), to: weekOf(to) };
+}
+
+const MINUTE = 60_000;
+
+/**
+ * RTN-3: a day's routine sessions, as events at their time. On Today, also what had no room this week,
+ * once: on the day the morning's placing found it (a save in the chat said so in its reply instead).
+ */
+export function sessionBlocks(sessions: readonly RoutineSession[], date: LocalDate, today: LocalDate, people: readonly Person[], timeZone: string): Block[] {
+  const placed: Block[] = sessions
+    .filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date)
+    .map((s) => {
+      const minutes = Math.round((new Date(s.endsAt ?? "").getTime() - new Date(s.startsAt ?? "").getTime()) / MINUTE);
+      return {
+        id: `routine-session:${s.id}`,
+        type: BlockType.event,
+        section: Section.later,
+        placement: Placement.main,
+        reason: `${nameOf(people, s.owner)}'s routine, placed by the house in their free time this week`,
+        provenance: Provenance.planner,
+        time: clock(s.startsAt ?? "", timeZone),
+        title: s.title,
+        detail: `${nameOf(people, s.owner)}'s routine · ${minutes} min`,
+        ref: `routine-session:${s.id}`,
+      };
+    });
+  if (date !== today) return placed;
+  const unplaced = sessions.filter((s) => s.status === RoutineSessionStatus.unplaced && !s.toldInChat && localDate(new Date(s.decidedAt), timeZone) === today);
+  const notices: Block[] = [...new Set(unplaced.map((s) => s.routine))].flatMap((routine) => {
+    const mine = unplaced.filter((s) => s.routine === routine);
+    const first = mine[0];
+    if (first === undefined) return [];
+    const name = nameOf(people, first.owner);
+    return [
+      {
+        id: `routine-unplaced:${routine}:${first.week}`,
+        type: BlockType.event,
+        section: Section.later,
+        placement: Placement.main,
+        reason: `The rules found no free time for it this week in ${name}'s calendar, quiet hours and its conditions`,
+        provenance: Provenance.planner,
+        time: null,
+        title: `No room for ${first.title} this week`,
+        detail: `${mine.length === 1 ? "One session" : `${mine.length} sessions`} of ${name}'s routine ${mine.length === 1 ? "isn't" : "aren't"} on this week.`,
+        ref: `routine-unplaced:${routine}`,
+      },
+    ];
+  });
+  return [...placed, ...notices];
+}
+
+const timeOf = (b: Block): string | null => (b.type === BlockType.event || b.type === BlockType.reminder ? b.time : null);
+
+/**
+ * RTN-3: a day's blocks with its routine sessions among them in time order: each goes before the first
+ * timed thing in its section that is later, else after the section's last block (or, with no such
+ * section, where `fallback` puts it).
+ */
+export function withSessions(blocks: readonly Block[], sessions: readonly Block[], fallback: (blocks: readonly Block[], extra: readonly Block[]) => Block[]): Block[] {
+  let out = [...blocks];
+  const rest: Block[] = [];
+  for (const s of sessions) {
+    const time = timeOf(s);
+    const inSection = out.flatMap((b, i) => (b.section === s.section ? [i] : []));
+    const last = inSection.at(-1);
+    if (last === undefined) {
+      rest.push(s);
+      continue;
+    }
+    const later = inSection.find((i) => {
+      const b = out[i];
+      const t = b === undefined ? null : timeOf(b);
+      return time !== null && t !== null && t > time;
+    });
+    const at = later ?? last + 1;
+    out = [...out.slice(0, at), s, ...out.slice(at)];
+  }
+  return rest.length === 0 ? out : fallback(out, rest);
+}

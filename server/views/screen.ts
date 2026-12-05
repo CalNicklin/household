@@ -2,6 +2,7 @@ import { ActionKind, type Block, BlockType, type LocalDate, type Reminder, type 
 import { plannerBuildId } from "../build.ts";
 import type { Runtime } from "../runtime.ts";
 import { pencilBlocks, type Pencilled, pencilledItems, pencilWindow } from "../planner/pencil.ts";
+import { sessionBlocks, sessionWeeks, withSessions } from "../planner/sessions.ts";
 import { remindersFor } from "../planner/gather.ts";
 import { reminderSection } from "../rules/remind.ts";
 import { localDate } from "../time.ts";
@@ -66,11 +67,14 @@ export async function screenView(rt: Runtime, _person: string, date: LocalDate, 
   const now = rt.ports.clock.now();
   const today = localDate(now, rt.timeZone);
   const shown = openReminderBlocks(plan?.blocks ?? [], await remindersFor(rt, date), date, now, rt.timeZone);
-  const pencils = pencilBlocks(await pencilledFrom(rt, today), date, today, await api.household.people());
+  const people = await api.household.people();
+  // RTN-3: the day's routine sessions show with what was pencilled in.
+  const sessions = sessionBlocks(await api.backlog.routineSessions(sessionWeeks(date, date)), date, today, people, rt.timeZone);
+  const pencils = pencilBlocks(await pencilledFrom(rt, today), date, today, people);
   return {
     date,
     version: plan?.version ?? 0,
     generatedAt: plan?.createdAt ?? now.toISOString(),
-    blocks: withPencils(applyResponses(shown, closed), pencils),
+    blocks: withSessions(withPencils(applyResponses(shown, closed), pencils), sessions, withPencils),
   };
 }

@@ -4,7 +4,7 @@ import { zBlock } from "./blocks.ts";
 import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRuleSpec, zTelegramUserId } from "./domain.ts";
 import { LongTool, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
 import { Limits } from "./limits.ts";
-import { zInboundMessage, zIsoDateTime, zNotifyInput } from "./message.ts";
+import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
 
 export const zIdInput = z.object({ id: z.string() });
 export const zPersonInput = z.object({ person: z.string() });
@@ -60,6 +60,17 @@ export const zRoutineSetInput = zRoutineParts.partial().extend({ id: z.string(),
 export const zRoutineIdsInput = z.object({ ids: z.array(z.string()).min(1), sourceMessage: z.string() });
 /** RTN-1: a person's routines still waiting to be saved: the ones their latest ask since `since` drafted. */
 export const zPendingRoutinesInput = z.object({ owner: z.string(), since: zIsoDateTime });
+/**
+ * RTN-3: one week's sessions for some routines, as the rules placed them: each placed session's time,
+ * and how many had no room. `toldInChat` when the reply to the person who saved them says so.
+ */
+export const zPlaceSessionsInput = z.object({
+  week: zLocalDate,
+  placed: z.array(z.object({ routine: z.string(), startsAt: zIsoDateTime, endsAt: zIsoDateTime })),
+  unplaced: z.array(z.object({ routine: z.string(), count: z.number().int().min(1) })),
+  toldInChat: z.boolean(),
+});
+export type PlaceSessionsInput = z.infer<typeof zPlaceSessionsInput>;
 export const zPersonExport = z.record(z.string(), z.unknown());
 
 export const zResolveIdentityInput = z.object({ channel: zChannel, address: z.string() });

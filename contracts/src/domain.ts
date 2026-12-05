@@ -24,6 +24,7 @@ import {
   zReminderStatus,
   zRhythmSource,
   zRoutineCondition,
+  zRoutineSessionStatus,
   zRoutineStatus,
   zRuleKind,
   zShoppingStatus,
@@ -258,6 +259,25 @@ export const zRoutine = zRoutineParts.extend({
   createdAt: zIsoDateTime,
 });
 export type Routine = z.infer<typeof zRoutine>;
+
+/**
+ * RTN-3: one of a routine's sessions in a week (`week` is its Monday). Placed ones have their time;
+ * one with no room that week has none, and is said once: in the chat when the house placed the week
+ * because its owner just saved the routine (`toldInChat`), otherwise on Today the day it was decided.
+ */
+export const zRoutineSession = z.object({
+  id: z.string(),
+  routine: z.string(),
+  owner: z.string(),
+  title: z.string(),
+  week: zLocalDate,
+  status: zRoutineSessionStatus,
+  startsAt: zIsoDateTime.nullable(),
+  endsAt: zIsoDateTime.nullable(),
+  toldInChat: z.boolean(),
+  decidedAt: zIsoDateTime,
+});
+export type RoutineSession = z.infer<typeof zRoutineSession>;
 
 export const zBacklogView = z.object({
   soon: z.array(z.object({ item: zBacklogItem, slot: z.string() })),

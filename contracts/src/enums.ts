@@ -275,6 +275,14 @@ export const RoutineConditionLabel: Record<RoutineCondition, string> = {
   [RoutineCondition.weekends]: "Weekends",
 };
 
+/** RTN-3: a routine's session for one week: placed in a free time, or with no room for it this week. */
+export const RoutineSessionStatus = {
+  placed: "placed",
+  unplaced: "unplaced",
+} as const;
+export type RoutineSessionStatus = ValueOf<typeof RoutineSessionStatus>;
+export const zRoutineSessionStatus = z.enum(RoutineSessionStatus);
+
 /** RTN-1: the photo types the app sends and a model can read (the app re-encodes anything else as JPEG). */
 export const PhotoMediaType = {
   jpeg: "image/jpeg",

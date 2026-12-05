@@ -1,0 +1,176 @@
+import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section } from "@household/contracts";
+import { describe, expect, test } from "vitest";
+import { placedWords, withSessions } from "../planner/sessions.ts";
+import { atLocal, clock, localDate, localHour, weekdayOf } from "../time.ts";
+import type { HouseFacts } from "./day.ts";
+import { allowedSessionGaps, chooseSessions, daysLeft, type SessionSlot, weekOf } from "./sessions.ts";
+
+const TZ = "Europe/London";
+const MON = "2026-11-02";
+const WEEK = daysLeft(MON, MON);
+const QUIET = { quietStartHour: 21, quietEndHour: 7 };
+const at = (date: LocalDate, hour: number, minute = 0) => atLocal(date, hour, minute, TZ);
+
+const routine = (over: Partial<Routine> = {}): Routine => ({
+  id: "r1",
+  owner: "tom",
+  title: "Bike ride",
+  timesPerWeek: 3,
+  minutes: 30,
+  conditions: [],
+  status: RoutineStatus.active,
+  createdVia: Channel.app,
+  sourceMessage: "m1",
+  createdAt: at(MON, 6).toISOString(),
+  ...over,
+});
+
+const event = (title: string, start: Date, end: Date, attendees: string[]): CalendarEvent => ({
+  id: title,
+  externalId: title,
+  title,
+  start: start.toISOString(),
+  end: end.toISOString(),
+  allDay: false,
+  attendees,
+  away: [],
+  work: false,
+  soloWithKids: null,
+  calendars: attendees,
+});
+
+const dryUntil = (date: LocalDate, hour: number): HourlyForecast[] => Array.from({ length: 24 }, (_, h) => ({ hour: `${date}T${String(h).padStart(2, "0")}:00`, precipitationProbability: h < hour ? 5 : 90, temperatureC: 9 }));
+
+const facts = (over: Partial<HouseFacts> = {}): HouseFacts => ({
+  timeZone: TZ,
+  latitude: 51.5,
+  longitude: -0.12,
+  people: [
+    { id: "tom", name: "Tom", role: PersonRole.adult, nurseryDays: [] },
+    { id: "priya", name: "Priya", role: PersonRole.adult, nurseryDays: [] },
+  ],
+  events: [],
+  rules: [],
+  nurseryTerms: [],
+  nurseryEvents: [],
+  sitters: [],
+  sitterBookings: [],
+  arrivals: [],
+  modes: [],
+  forecast: {},
+  ...over,
+});
+
+const day = (g: SessionSlot) => weekdayOf(g.date);
+const ev = (id: string, section: Section, clockTime: string | null): Block => ({ id, type: BlockType.event, section, placement: Placement.main, reason: "", provenance: Provenance.calendar, time: clockTime, title: id, detail: "", ref: id });
+const ids = (blocks: Block[]) => blocks.map((b) => b.id);
+const append = (blocks: readonly Block[], extra: readonly Block[]) => [...blocks, ...extra];
+const time = (iso: string) => clock(iso, TZ);
+
+describe("RTN-3: a routine's sessions go only where the rules allow, spread over the week", () => {
+  test("[RTN-3] a week is Monday to Sunday, and only the days not over yet are placed", () => {
+    expect(weekOf("2026-11-05")).toBe(MON);
+    expect(weekOf("2026-11-08")).toBe(MON);
+    expect(daysLeft(MON, "2026-11-06")).toEqual(["2026-11-06", "2026-11-07", "2026-11-08"]);
+  });
+
+  test("[RTN-3] three times a week in a free week: Tuesday, Thursday and Saturday, after work on weekdays and mid-morning at the weekend", () => {
+    const gaps = allowedSessionGaps(facts(), routine(), QUIET, WEEK, at(MON, 5, 30), []);
+    const { chosen, missing } = chooseSessions(gaps, 3, TZ);
+    expect(missing).toBe(0);
+    expect(chosen.map((c) => [day(c), time(c.startsAt), time(c.endsAt)])).toEqual([
+      ["tue", "18:00", "18:30"],
+      ["thu", "18:00", "18:30"],
+      ["sat", "10:00", "10:30"],
+    ]);
+  });
+
+  test("[RTN-3] never on top of something in its owner's calendar; someone else's events don't matter", () => {
+    const tue = "2026-11-03";
+    const busy = facts({ events: [event("Football", at(tue, 18), at(tue, 20), ["tom"]), event("Book club", at("2026-11-05", 18), at("2026-11-05", 21), ["priya"])] });
+    const gaps = allowedSessionGaps(busy, routine({ minutes: 60 }), QUIET, WEEK, at(MON, 5, 30), []);
+    expect(gaps.filter((g) => g.date === tue && new Date(g.startsAt) < at(tue, 20) && new Date(g.endsAt) > at(tue, 18))).toEqual([]);
+    const { chosen } = chooseSessions(gaps, 3, TZ);
+    expect(chosen.map((c) => [day(c), time(c.startsAt)])).toEqual([
+      ["tue", "20:00"],
+      ["thu", "18:00"],
+      ["sat", "10:00"],
+    ]);
+  });
+
+  test("[RTN-3] never on a slow, sick or away day", () => {
+    for (const mode of [ModeKind.slow, ModeKind.sick, ModeKind.away]) {
+      const set = { id: mode, mode, setBy: "tom", setAt: at(MON, 6).toISOString(), startsAt: at("2026-11-03", 0).toISOString(), endsAt: at("2026-11-04", 0).toISOString() };
+      const gaps = allowedSessionGaps(facts({ modes: [set] }), routine(), QUIET, WEEK, at(MON, 5, 30), []);
+      expect(gaps.some((g) => g.date === "2026-11-03"), mode).toBe(false);
+      expect(gaps.some((g) => g.date === "2026-11-04"), mode).toBe(true);
+    }
+  });
+
+  test("[RTN-3] never in its owner's quiet hours", () => {
+    const gaps = allowedSessionGaps(facts(), routine({ minutes: 60 }), { quietStartHour: 20, quietEndHour: 8 }, WEEK, at(MON, 5, 30), []);
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const g of gaps) {
+      expect(localHour(new Date(g.startsAt), TZ)).toBeGreaterThanOrEqual(8);
+      expect(new Date(g.endsAt) <= at(g.date, 20)).toBe(true);
+    }
+  });
+
+  test("[RTN-3] only where its conditions hold: daylight, dry, mornings, evenings, weekdays, weekends", () => {
+    const from = at(MON, 5, 30);
+    const daylight = allowedSessionGaps(facts(), routine({ minutes: 120, conditions: [RoutineCondition.daylight] }), QUIET, WEEK, from, []);
+    expect(daylight.length).toBeGreaterThan(0);
+    expect(daylight.every((g) => localHour(new Date(g.startsAt), TZ) >= 7 && new Date(g.endsAt) <= at(g.date, 16, 45))).toBe(true);
+
+    const wet = Object.fromEntries(WEEK.map((d) => [d, dryUntil(d, d === "2026-11-04" ? 11 : 0)]));
+    const dry = allowedSessionGaps(facts({ forecast: wet }), routine({ conditions: [RoutineCondition.dry] }), QUIET, WEEK, from, []);
+    expect(new Set(dry.map((g) => g.date))).toEqual(new Set(["2026-11-04"]));
+    expect(dry.every((g) => new Date(g.endsAt) <= at("2026-11-04", 11))).toBe(true);
+    // No forecast is not known to be dry, so nothing goes there.
+    expect(allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.dry] }), QUIET, WEEK, from, [])).toEqual([]);
+
+    const mornings = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.mornings] }), QUIET, WEEK, from, []);
+    expect(mornings.every((g) => new Date(g.endsAt) <= at(g.date, 12))).toBe(true);
+    const evenings = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.evenings] }), QUIET, WEEK, from, []);
+    expect(evenings.every((g) => new Date(g.startsAt) >= at(g.date, 17))).toBe(true);
+    const weekdays = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.weekdays] }), QUIET, WEEK, from, []);
+    expect(new Set(weekdays.map(day))).toEqual(new Set(["mon", "tue", "wed", "thu", "fri"]));
+    const weekends = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.weekends] }), QUIET, WEEK, from, []);
+    expect(new Set(weekends.map(day))).toEqual(new Set(["sat", "sun"]));
+  });
+
+  test("[RTN-3] not before now, and never on top of its owner's sessions already placed", () => {
+    const now = at("2026-11-06", 18, 10);
+    const taken = [{ startsAt: at("2026-11-07", 10).toISOString(), endsAt: at("2026-11-07", 11).toISOString() }];
+    const gaps = allowedSessionGaps(facts(), routine(), QUIET, daysLeft(MON, localDate(now, TZ)), now, taken);
+    expect(gaps.every((g) => new Date(g.startsAt) >= now)).toBe(true);
+    expect(gaps.some((g) => g.date === "2026-11-07" && new Date(g.startsAt) < at("2026-11-07", 11) && new Date(g.endsAt) > at("2026-11-07", 10))).toBe(false);
+    expect(chooseSessions(gaps, 3, TZ).chosen.map((c) => [day(c), time(c.startsAt)])).toEqual([
+      ["fri", "18:30"],
+      ["sat", "11:00"],
+      ["sun", "10:00"],
+    ]);
+  });
+
+  test("[RTN-3] a session with no room this week isn't placed, and the reply says so once", () => {
+    // Tom is away from Monday to Friday evening: only the weekend is free.
+    const away = facts({ events: [event("Conference", at(MON, 0), at("2026-11-06", 23, 59), ["tom"])] });
+    const gaps = allowedSessionGaps(away, routine(), QUIET, WEEK, at(MON, 5, 30), []);
+    const { chosen, missing } = chooseSessions(gaps, 3, TZ);
+    expect(chosen.map(day)).toEqual(["sat", "sun"]);
+    expect(missing).toBe(1);
+    expect(placedWords([{ routine: routine(), placed: chosen, missing }], "2026-11-06", TZ)).toBe("Placed in your free time: tomorrow at 10:00 and Sunday at 10:00. No room for it a third time this week, so it isn't on.");
+    expect(placedWords([{ routine: routine(), placed: [], missing: 3 }], MON, TZ)).toBe("No room for it this week, so it isn't on.");
+    const guitar = routine({ id: "r2", title: "Guitar" });
+    expect(placedWords([{ routine: routine(), placed: chosen, missing }, { routine: guitar, placed: chosen.slice(0, 1), missing: 2 }], "2026-11-06", TZ)).toBe(
+      "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room for Bike ride a third time this week, so it isn't on. No room for Guitar a second and third time this week, so they aren't on.",
+    );
+  });
+
+  test("[RTN-3] a session sits among the day's timed things in time order", () => {
+    const blocks = [ev("nursery", Section.now, null), ev("call", Section.later, "13:00"), ev("dinner", Section.later, "19:30"), ev("plumber", Section.fits, null)];
+    expect(ids(withSessions(blocks, [ev("bike", Section.later, "18:00")], append))).toEqual(["nursery", "call", "bike", "dinner", "plumber"]);
+    expect(ids(withSessions(blocks, [ev("late", Section.later, "21:00")], append))).toEqual(["nursery", "call", "dinner", "late", "plumber"]);
+    expect(ids(withSessions([ev("nursery", Section.now, null)], [ev("bike", Section.later, "18:00")], append))).toEqual(["nursery", "bike"]);
+  });
+});

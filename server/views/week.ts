@@ -6,6 +6,7 @@ import { allRules } from "../rules/nudges.ts";
 import type { Runtime } from "../runtime.ts";
 import { addLocalDays, localDate, longDate } from "../time.ts";
 import { pencilBlocks } from "../planner/pencil.ts";
+import { sessionBlocks, sessionWeeks, withSessions } from "../planner/sessions.ts";
 import { applyResponses, openReminderBlocks, pencilledFrom, withPencils } from "./screen.ts";
 
 /** Week: each day's saved plan if there is one, else the rules' view of it (no agent, no picks). */
@@ -16,6 +17,7 @@ export async function weekView(rt: Runtime, _person: string): Promise<WeekView> 
   const api = rt.system("views");
   const reminders = await remindersFor(rt, today, addLocalDays(today, 6));
   const pencilled = await pencilledFrom(rt, today);
+  const sessions = await api.backlog.routineSessions(sessionWeeks(today, addLocalDays(today, 6)));
   const days: WeekView["days"] = [];
   for (let i = 0; i < 7; i++) {
     const date = addLocalDays(today, i);
@@ -31,7 +33,7 @@ export async function weekView(rt: Runtime, _person: string): Promise<WeekView> 
       compose({ date, now, facts, rules: allRules(facts, date, now).items, closed, pick: null, oneThing: null, question: null, screenNotes: [], shopping: [], avoid: new Set(), otherAdult: otherAdultOf(facts), fill: null, reminders });
     // HOU-156: Week leaves out the context line that names the mode, so a later day's mode card says it.
     const named = date === today ? blocks : blocks.map((b) => (b.type === BlockType.mode ? { ...b, heading: ModeLabel[b.mode] } : b));
-    days.push({ date, label: longDate(date), today: date === today, blocks: withPencils(applyResponses(named, closed), pencilBlocks(pencilled, date, today, facts.people)).filter((b) => b.type !== "composer" && b.type !== "context" && b.section !== Section.start) });
+    days.push({ date, label: longDate(date), today: date === today, blocks: withSessions(withPencils(applyResponses(named, closed), pencilBlocks(pencilled, date, today, facts.people)), sessionBlocks(sessions, date, today, facts.people, rt.timeZone), withPencils).filter((b) => b.type !== "composer" && b.type !== "context" && b.section !== Section.start) });
   }
   return { days };
 }

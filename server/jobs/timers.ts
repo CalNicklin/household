@@ -4,6 +4,7 @@ import { updateLearning } from "../learning/learn.ts";
 import { notify } from "../notify/notify.ts";
 import { isShopNews } from "../planner/compose.ts";
 import { gatherFacts } from "../planner/gather.ts";
+import { placeWeek } from "../planner/sessions.ts";
 import { adultsOf } from "../rules/day.ts";
 import { allRules, recipientsHomeAt } from "../rules/nudges.ts";
 import { isDue } from "../rules/remind.ts";
@@ -134,6 +135,22 @@ async function basketSummary(jobId: string, today: LocalDate): Promise<void> {
   );
 }
 
+/**
+ * RTN-3: each morning, every saved routine without sessions this week gets them: on Monday that is the
+ * whole week, and on another day a routine the week's placing missed. What had no room shows on Today.
+ */
+async function placeRoutines(): Promise<void> {
+  const rt = jobRuntime();
+  await DBOS.runStep(
+    async () => {
+      const api = rt.system("routines");
+      const routines = await api.backlog.activeRoutines();
+      if (routines.length > 0) await placeWeek(rt, routines, rt.ports.clock.now(), false, (input) => api.backlog.placeSessions(input));
+    },
+    { name: "place-routines" },
+  );
+}
+
 /** CH-5: what each timer does. Timers arrive as messages like everything else (PLT-1). */
 export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: string): Promise<Usage> {
   const rt = jobRuntime();
@@ -152,6 +169,7 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
         { name: "learn-and-score" },
       );
       await remindersToBacklog(today);
+      await placeRoutines();
       await plan(jobId, today, totals, "timer:morning-plan");
       await plan(jobId, addLocalDays(today, 1), totals, "timer:morning-plan");
       await dispatchDue(jobId, today);
