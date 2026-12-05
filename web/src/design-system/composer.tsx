@@ -268,8 +268,9 @@ export type ExchangeLine = {
 };
 
 /**
- * HOU-159: today's conversation with the house, right above the composer on every screen. The last
- * few exchanges, oldest first; the newest answer is the big one where you are looking (HOU-149).
+ * HOU-159: today's conversation with the house, right above the composer on every screen. MOM-10:
+ * all of today's exchanges, oldest first, the earlier ones scrolling above; the newest answer is the
+ * big one where you are looking (HOU-149).
  * Collapsed, it is one quiet link. Planner-made, so the suggestion green throughout.
  */
 export function Conversation({ exchanges, total, open, onOpen, onClose }: { exchanges: readonly ExchangeLine[]; total: number; open: boolean; onOpen: () => void; onClose: () => void }) {
