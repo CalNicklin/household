@@ -6,7 +6,7 @@ import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/sc
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
-import { chatHistory, type ChatTurn } from "../rules/history.ts";
+import { chatHistory, type ChatTurn, shownInChat } from "../rules/history.ts";
 import { routinesWords, waitingSince } from "../rules/routine.ts";
 import { localDate, longDate, startOfLocalDay } from "../time.ts";
 import { jobRuntime } from "./context.ts";
@@ -87,7 +87,7 @@ async function earlierToday(meta: Meta, messageId: string, now: Date): Promise<C
   const rt = jobRuntime();
   const since = startOfLocalDay(localDate(now, rt.timeZone), rt.timeZone).toISOString();
   const exchanges = await rt.system("job").jobs.exchanges({ person: meta.person, since });
-  const day = exchanges.map((e) => ({ id: e.id, said: e.tap || e.redacted ? null : e.text, reply: e.reply?.text ?? null }));
+  const day = exchanges.filter((e) => e.id === messageId || shownInChat(e)).map((e) => ({ id: e.id, said: e.tap || e.redacted ? null : e.text, reply: e.reply?.text ?? null }));
   // limit: chatHistoryChars
   return chatHistory(day, messageId, Limits.chatHistoryChars.value);
 }

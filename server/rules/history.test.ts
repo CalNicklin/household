@@ -20,7 +20,8 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
   });
 
   test("[MOM-10] a tap keeps only the house's reply; a message with no reply yet keeps only what was said", () => {
-    expect(chatHistory([{ id: "t", said: null, reply: "Pencilled in for Wednesday." }, { id: "q", said: "and Thursday?", reply: null }, { id: "now", said: "hi", reply: null }], "now", 10_000)).toEqual([
+    expect(chatHistory([{ id: "s", said: "book Wednesday", reply: null }, { id: "t", said: null, reply: "Pencilled in for Wednesday." }, { id: "q", said: "and Thursday?", reply: null }, { id: "now", said: "hi", reply: null }], "now", 10_000)).toEqual([
+      { role: "user", text: "book Wednesday" },
       { role: "assistant", text: "Pencilled in for Wednesday." },
       { role: "user", text: "and Thursday?" },
     ]);
@@ -32,7 +33,14 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
     expect(turns[0]).toEqual({ role: "user", text: "x".repeat(40) });
   });
 
-  test("[MOM-10] a message not in today's list (a retry after midnight) gets the whole day", () => {
-    expect(chatHistory(day, "elsewhere", 10_000)).toHaveLength(5);
+  test("[MOM-10] a message not in today's list (a retry after midnight) gets nothing: its day is over", () => {
+    expect(chatHistory(day, "elsewhere", 10_000)).toEqual([]);
+  });
+
+  test("[MOM-10] turns alternate and start with the person: a leading reply drops, neighbours of one side join", () => {
+    expect(chatHistory([{ id: "t", said: null, reply: "Pencilled in." }, { id: "a", said: "milk", reply: null }, { id: "b", said: "and eggs", reply: "Both on the list." }, { id: "c", said: null, reply: "Moved to Friday." }, { id: "now", said: "thanks", reply: null }], "now", 10_000)).toEqual([
+      { role: "user", text: "milk\n\nand eggs" },
+      { role: "assistant", text: "Both on the list.\n\nMoved to Friday." },
+    ]);
   });
 });

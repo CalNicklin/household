@@ -41,7 +41,7 @@ describe("MOM-10: the app's chat works like a normal chatbot", () => {
 
   test("[MOM-10] someone else's chat, and other channels, are never in it", async () => {
     await h.sayAndWait("what's on for the kids today?", { person: "priya" });
-    await h.sayAndWait("we're out of bread", { person: "tom", channel: Channel.telegram });
+    await h.sayAndWait("we're out of bread", { person: "priya", channel: Channel.telegram });
     const generate = vi.spyOn(Agent.prototype, "generate");
     await h.sayAndWait("and tomorrow?", { person: "priya" });
     const said = lastSent(generate).map((m) => m.content);
