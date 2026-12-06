@@ -41,6 +41,7 @@ function roleAndMetadata(attrs: Attrs | undefined, fallback: Contact | null) {
 async function add(ctx: Ctx, args: AddArgs): Promise<Outcome> {
   const says: string[] = [];
   const done: Outcome["done"] = [];
+  const unknown: string[] = [];
   for (const item of args.items) {
     const name = item.text.trim();
     const taken = await nameTaken(ctx, name, null);
@@ -49,12 +50,23 @@ async function add(ctx: Ctx, args: AddArgs): Promise<Outcome> {
       continue;
     }
     const attrs = item.attrs === undefined ? undefined : zContactAttrs.parse(item.attrs);
+    // GT-22: a name alone (no role, no free days) says nothing about who they are, so it is asked about, never added as a guess.
+    if (attrs?.role === undefined && (attrs?.freeDays?.length ?? 0) === 0) {
+      unknown.push(name);
+      continue;
+    }
     const contact = await ctx.scope.api.household.addContact({ name, ...roleAndMetadata(attrs, null), sourceMessage: ctx.scope.messageId });
     done.push({ ref: null, kind: HandlerKind.contact, what: contact.name });
-    const assumed = attrs?.role === undefined && attrs?.freeDays === undefined ? " Tell me if they babysit, and which days they're usually free." : "";
-    says.push(`I've added ${described(contact)}.${assumed}`);
+    says.push(`I've added ${described(contact)}.`);
   }
-  return { done, say: says.join(" ") };
+  if (unknown.length === 0) return { done, say: says.join(" ") };
+  const who = andList(unknown);
+  const ask = unknown.length === 1 ? `Is ${who} a babysitter (and which days are they usually free), or someone else?` : `Are ${who} babysitters (and which days is each usually free), or someone else?`;
+  return {
+    done,
+    asked: ask,
+    say: [...says, `I don't know who ${who} ${unknown.length === 1 ? "is" : "are"} yet, so I haven't added ${unknown.length === 1 ? "them" : "anyone"}.`, ask].join(" "),
+  };
 }
 
 async function change(ctx: Ctx, changes: ChangeArgs[]): Promise<Outcome> {
@@ -86,7 +98,7 @@ export const contactHandler: Handler = {
   section: "Contacts",
   attrs: zContactAttrs,
   describe: {
-    add: "someone outside the house they tell you about ('Hannah's a babysitter, she's free Tuesdays', 'add Jess as a sitter'): each item's text is their name; attrs.role sitter for a babysitter, otherwise other; attrs.freeDays only when said. Never one of the adults.",
+    add: "someone outside the house they tell you about ('Hannah's a babysitter, she's free Tuesdays', 'add Jess as a sitter'): each item's text is their name; attrs.role sitter for a babysitter, other for anyone else they described; attrs.freeDays only when said. A name with nothing said about who they are is not enough: code adds no one without a role, so ask who they are first. Never one of the adults.",
     change: "a contact In view, when they say something new about them ('Hannah's free Fridays now', 'Jess doesn't babysit any more'): attrs.role and attrs.freeDays as now said; what only if they're renamed.",
   },
   examples: {

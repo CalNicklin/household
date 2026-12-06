@@ -1,7 +1,8 @@
-import { ActorKind, Channel, ContactRole, Weekday, zContactAddInput, zContactChangeInput } from "@household/contracts";
+import { ActorKind, Channel, ContactRole, HandlerKind, Weekday, zContactAddInput, zContactChangeInput } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { messageSitter } from "../notify/notify.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 
 let h: TestHousehold;
 beforeAll(async () => {
@@ -114,5 +115,28 @@ describe("GT-21/23, PRV-8: only a sitter-role contact may be messaged", () => {
     expect((await read().bookings({ role: ContactRole.sitter })).map((b) => b.date)).toContain("2026-11-20");
     await expect(person().recordBooking({ contact: "Dave", date: "2026-11-21" })).rejects.toThrow("Dave is not a named sitter");
     await expect(read().recordBooking({ contact: "Jess", date: "2026-11-21" })).rejects.toThrow(/needs a person/);
+  });
+});
+
+describe("GT-22: a name the house doesn't know is asked about, never added as a guess", () => {
+  test("[GT-22] adding a contact by name alone (or with no free days) adds no one and asks who they are; with a role it adds them", async () => {
+    const { call } = await agentTools(h.rt, "priya", { job: "job-unknown", message: "msg-unknown" });
+    const alone = await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara" }] });
+    expect(alone.done).toEqual([]);
+    expect(alone.say).toBe("I don't know who Zara is yet, so I haven't added them. Is Zara a babysitter (and which days are they usually free), or someone else?");
+    expect(alone.asked).toBe("Is Zara a babysitter (and which days are they usually free), or someone else?");
+    expect(await byName("Zara")).toBeUndefined();
+    // No free days is nothing said either.
+    expect((await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara", attrs: { freeDays: [] } }] })).done).toEqual([]);
+    expect(await byName("Zara")).toBeUndefined();
+    // One said with a role is added beside one that wasn't; the ask names only the unknown one.
+    const mixed = await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara" }, { text: "Ola", attrs: { role: ContactRole.sitter } }] });
+    expect(mixed.done.map((d) => d.what)).toEqual(["Ola"]);
+    expect(mixed.asked).toBe("Is Zara a babysitter (and which days are they usually free), or someone else?");
+    expect(await byName("Zara")).toBeUndefined();
+    expect(await byName("Ola")).toMatchObject({ role: ContactRole.sitter });
+    // Free days alone say they babysit.
+    await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara", attrs: { freeDays: [Weekday.mon] } }] });
+    expect(await byName("Zara")).toMatchObject({ role: ContactRole.sitter, metadata: { freeDays: [Weekday.mon] } });
   });
 });
