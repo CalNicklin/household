@@ -66,6 +66,11 @@ export async function waitForJob(request: APIRequestContext, jobId: string): Pro
     .toMatch(/succeeded|failed/);
 }
 
+/** FB-3: a day status set by a person until midnight, as the house keeps it, with no model reading words. */
+export async function dayStatus(request: APIRequestContext, person: string, status: "slow" | "sick" | "away" | "normal"): Promise<string> {
+  return (await json(z.object({ jobId: z.string() }), await request.post("/api/practice/day-status", { data: { person, status } }))).jobId;
+}
+
 export async function phone(request: APIRequestContext, address: string): Promise<{ text: string; buttons: { label: string; data: string }[] }[]> {
   return json(z.array(z.object({ text: z.string(), buttons: z.array(z.object({ label: z.string(), data: z.string() })) })), await request.get(`/api/practice/phone?address=${address}`));
 }

@@ -1,4 +1,4 @@
-import { TimerKind, zTimerKind } from "@household/contracts";
+import { TimerKind, zModeKind, zTimerKind } from "@household/contracts";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { PRACTICE_START } from "../../practice/data.ts";
@@ -8,6 +8,7 @@ import { acceptTimer } from "../coordinator/accept.ts";
 import { NoShoppingHelper } from "../integrations/shopping-helper.ts";
 import type { HttpEnv } from "../adapters/registry.ts";
 import type { Runtime } from "../runtime.ts";
+import { addLocalDays, localDate, startOfLocalDay } from "../time.ts";
 import { forgetKeyTries } from "../views/key-tries.ts";
 
 /** QA-9 / FB-5: practice-household controls for previews and e2e. Never mounted for the real house. */
@@ -33,6 +34,18 @@ export function practiceRoutes(rt: Runtime) {
       const body = z.object({ timer: zTimerKind.default(TimerKind.morningPlan), at: z.iso.datetime({ offset: true }).optional() }).parse(await c.req.json());
       const accepted = await acceptTimer(rt, body.timer, body.at === undefined ? rt.ports.clock.now() : new Date(body.at));
       return c.json(accepted);
+    });
+    /**
+     * FB-3: a day status set by a person until midnight, and today replanned, as a tap would if the
+     * app had one, so a journey can show the slow-day screen with no model reading anyone's words.
+     */
+    app.post("/api/practice/day-status", async (c) => {
+      if (!(rt.ports.clock instanceof PracticeClock)) return c.json({ error: "not the practice household" }, 400);
+      const body = z.object({ person: z.string(), status: zModeKind }).parse(await c.req.json());
+      const now = rt.ports.clock.now();
+      const midnight = startOfLocalDay(addLocalDays(localDate(now, rt.timeZone), 1), rt.timeZone);
+      await rt.as({ kind: "person", person: body.person }).household.setMode({ mode: body.status, endsAt: midnight.toISOString() });
+      return c.json(await acceptTimer(rt, TimerKind.morningPlan, now, `practice:day-status:${body.status}:${now.toISOString()}`));
     });
     /**
      * FB-5 / FB-6: a fresh practice household in place, for previews and e2e. With `empty`, a
