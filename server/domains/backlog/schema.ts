@@ -1,4 +1,4 @@
-import { BacklogStatus, BacklogTag, Channel, ReminderStatus, RoutineCondition, RoutineStatus } from "@household/contracts";
+import { BacklogStatus, BacklogTag, Channel, ReminderStatus, RoutineCondition, RoutineSessionStatus, RoutineStatus } from "@household/contracts";
 import { relations } from "drizzle-orm";
 import { boolean, date, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
@@ -76,3 +76,25 @@ export const routines = pgTable(
   },
   (t) => [unique("routines_source_position").on(t.sourceMessage, t.position)],
 );
+
+/**
+ * RTN-3: a routine's sessions for one week (`week` is its Monday), placed by the rules in its owner's
+ * free time. One with no room that week has no time, and is said once (`toldInChat`, or on Today).
+ */
+export const routineSessions = pgTable("routine_sessions", {
+  id: id(),
+  routineId: text("routine_id")
+    .notNull()
+    .references(() => routines.id),
+  week: date("week").notNull(),
+  status: text("status", { enum: values(RoutineSessionStatus) }).notNull(),
+  startsAt: at("starts_at"),
+  endsAt: at("ends_at"),
+  toldInChat: boolean("told_in_chat").notNull(),
+  decidedAt: at("decided_at").notNull(),
+});
+
+export const routinesRelations = relations(routines, ({ many }) => ({ sessions: many(routineSessions) }));
+export const routineSessionsRelations = relations(routineSessions, ({ one }) => ({
+  routine: one(routines, { fields: [routineSessions.routineId], references: [routines.id] }),
+}));
