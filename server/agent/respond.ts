@@ -57,10 +57,11 @@ async function weatherNow(scope: JobScope, now: Date): Promise<string> {
 
 /**
  * GT-14: the occurrence a tap on a repeating reminder names (its buttons carry it), for the router to
- * close or move only that one; or, for a tap on one already past, what to say instead (nothing changes).
- * Nothing for a one-off, or a tap that names none.
+ * close or move only that one; nothing for a one-off, or a tap that names none. Or what to say instead,
+ * changing nothing: the reminder is closed, or (GT-14) the occurrence tapped is already past.
  */
 function tapOn(reminder: Reminder, action: ActionKind, value: string | null, today: LocalDate): { occurrence: ReminderOccurrence } | Record<string, never> | string {
+  if (reminder.status !== ReminderStatus.open) return closedSay(reminder.status);
   const tapped = reminder.cron === null || action === ActionKind.retime || action === ActionKind.cancel ? null : occurrenceIn(value);
   if (tapped === null) return {};
   if (isAt(reminder, tapped)) return { occurrence: tapped };
@@ -82,7 +83,6 @@ async function reminderDone(scope: JobScope, ref: string, reminder: Reminder, da
 async function respondToReminder(scope: JobScope, ref: string, action: ActionKind, date: LocalDate, value: string | null): Promise<string> {
   const reminder = await scope.api.backlog.getReminder({ id: ref.slice("reminder:".length) });
   if (reminder === null) return "I can't find that reminder.";
-  if (reminder.status !== ReminderStatus.open) return closedSay(reminder.status);
   const tap = tapOn(reminder, action, value, date);
   if (typeof tap === "string") return tap;
   const replan = (d: LocalDate) => {

@@ -135,6 +135,15 @@ function logReminderChange(change: "retimed" | "cancelled" | "done" | "moved", r
   console.info(JSON.stringify({ event: "reminder-changed-by-person", change, id: r.id, by, askedBy: r.askedBy, from: { date: r.date, time: r.time }, to }));
 }
 
+/** GT-14: a new reminder's cron (null for a one-off). A repeating one starts at one of its own times. */
+function cronOfNew(first: Pick<Reminder, "date" | "time"> & { cron?: string | undefined }, timeZone: string): string | null {
+  const { cron } = first;
+  if (cron === undefined) return null;
+  if (first.time === null || !isCronTime(cron, { date: first.date, time: first.time }, timeZone))
+    forbid(`GT-14: a repeating reminder starts at one of its cron's own times; ${first.date} ${first.time ?? "with no time"} is not one of "${cron}"`);
+  return cron;
+}
+
 /** GT-14: where Done moves a repeating reminder: `next`, one of its own times after the one done; null for a one-off, or one that never comes round again. */
 function nextAfterDone(r: Reminder, next: ReminderOccurrence | null | undefined, timeZone: string): ReminderOccurrence | null {
   if (r.cron === null) return null;
@@ -156,6 +165,15 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
     const row = await db.query.reminders.findFirst({ where: eq(schema.reminders.id, id) });
     if (row === undefined) forbid(`no reminder ${id}`);
     return row;
+  };
+  /**
+   * CAP-10: the reminder a person's tap acts on, and who tapped (HOU-177: only them, from their own
+   * message). `open` is false when it is closed, or (GT-14) the occurrence tapped is already past.
+   */
+  const tappedReminder = async (actor: Actor, input: { id: string; sourceMessage: string; occurrence?: ReminderOccurrence | undefined }) => {
+    const by = askingPerson(actor, input.sourceMessage);
+    const reminder = toReminder(await reminderRow(input.id));
+    return { by, reminder, open: reminder.status === ReminderStatus.open && isAt(reminder, input.occurrence) };
   };
   /** CAP-10: open reminders matching `when`, by day and time. HOU-177: or only the closed ones. */
   const openReminders = async (when: SQL | undefined, closed = false) =>
@@ -353,12 +371,10 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         const key = index === 0 ? input.sourceMessage : `${input.sourceMessage}#${index}`;
         const existing = await db.query.reminders.findFirst({ where: eq(schema.reminders.sourceMessage, key) });
         if (existing !== undefined) return toReminder(existing);
-        // GT-14: a repeating one starts at one of its own times.
-        if (input.cron !== undefined && (input.time === null || !isCronTime(input.cron, { date: input.date, time: input.time }, timeZone)))
-          forbid(`GT-14: a repeating reminder starts at one of its cron's own times; ${input.date} ${input.time ?? "with no time"} is not one of "${input.cron}"`);
+        const cron = cronOfNew(input, timeZone);
         const [row] = await db
           .insert(schema.reminders)
-          .values({ text: input.text, for: [...new Set(input.for)], date: input.date, time: input.time, askedBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now, cron: input.cron ?? null })
+          .values({ text: input.text, for: [...new Set(input.for)], date: input.date, time: input.time, askedBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now, cron })
           .returning();
         if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");
@@ -383,9 +399,8 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
      * already past (a second tap, a retried job) is left as it is.
      */
     reminderDone: actorProcedure.input(zReminderDoneInput).output(zReminder).mutation(async ({ ctx, input }) => {
-      const by = askingPerson(ctx.actor, input.sourceMessage);
-      const reminder = toReminder(await reminderRow(input.id));
-      if (reminder.status !== ReminderStatus.open || !isAt(reminder, input.occurrence)) return reminder;
+      const { by, reminder, open } = await tappedReminder(ctx.actor, input);
+      if (!open) return reminder;
       const next = nextAfterDone(reminder, input.next, timeZone);
       const done = await setReminder(ctx, input.id, next === null ? { status: ReminderStatus.done, doneAt: ctx.now } : { date: next.date, time: next.time });
       logReminderChange("done", reminder, by, next);
@@ -397,9 +412,8 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
      * HOU-177: only for a person, as reminderDone. Logged with who.
      */
     moveReminder: actorProcedure.input(zReminderMoveInput).output(zReminder).mutation(async ({ ctx, input }) => {
-      const by = askingPerson(ctx.actor, input.sourceMessage);
-      const reminder = toReminder(await reminderRow(input.id));
-      if (reminder.status !== ReminderStatus.open || !isAt(reminder, input.occurrence)) return reminder;
+      const { by, reminder, open } = await tappedReminder(ctx.actor, input);
+      if (!open) return reminder;
       const moved = await setReminder(ctx, input.id, { date: input.date });
       logReminderChange("moved", reminder, by, { date: moved.date, time: moved.time });
       return moved;
