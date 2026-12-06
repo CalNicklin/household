@@ -1,5 +1,5 @@
-import type { Browser, Page } from "@playwright/test";
-import { evidence, expect, login, reset, test } from "./fixtures.ts";
+import type { APIRequestContext, Browser, Page } from "@playwright/test";
+import { evidence, expect, login, reset, script, test } from "./fixtures.ts";
 
 /**
  * HOU-159: talking to the house from any screen: a Send button, a mic that says what it is doing,
@@ -25,6 +25,12 @@ const conversation = (page: Page) => page.getByRole("region", { name: "Today wit
 const answer = (page: Page) => page.getByRole("status", { name: "The house's answer" });
 
 /** Type, then tap the Send button (not the keyboard's return key). */
+/** GT-25: what the practice model reads from the two asks, fixed, so these journeys test the conversation and not a reading. */
+async function asks(request: APIRequestContext): Promise<void> {
+  await script(request, "what should I prioritise today?", { tool: "look", input: { view: "one-thing" } });
+  await script(request, "what's happening today?", { tool: "look", input: { view: "day" } });
+}
+
 async function typeAndSend(page: Page, text: string): Promise<void> {
   await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
   await box(page).fill(text);
@@ -42,6 +48,7 @@ async function typeAndSend(page: Page, text: string): Promise<void> {
 for (const size of ["ipad", "phone"] as const) {
   test(`[MOM-2][MOM-8] (HOU-159) type and send with the button, ask what to prioritise and see an answer, ask a follow-up and see both exchanges (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     const page = await open(browser, size, baseURL);
     await typeAndSend(page, "what should I prioritise today?");
     // What you said shows straight away, and the answer lands right where you are looking.
@@ -70,6 +77,7 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-8] (HOU-159) the conversation and an ask-or-tell placeholder are on every screen with a composer (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     const page = await open(browser, size, baseURL);
     await typeAndSend(page, "what should I prioritise today?");
     await expect(answer(page)).toBeVisible();
@@ -97,6 +105,7 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-8] (HOU-149) the composer holds still while a screen's content arrives, so a tap on it then still lands (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     // No service worker: it would fetch Week's content itself, where the page's routes can't hold it back.
     const page = await open(browser, size, baseURL, undefined, "block");
     await typeAndSend(page, "what should I prioritise today?");

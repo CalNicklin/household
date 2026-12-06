@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { evidence, expect, login, loginWithForm, reset, resetEmpty, say, test } from "./fixtures.ts";
+import { evidence, expect, login, loginWithForm, reset, resetEmpty, say, script, test } from "./fixtures.ts";
 
 /** HOU-149: the kitchen iPad and a phone, the two sizes the home screen has to work at. */
 const SIZES = {
@@ -42,6 +42,7 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-2] (HOU-149) on an empty house, 'what should I prioritise today?' shows one answer next to the composer without scrolling (${size})`, async ({ browser, request, baseURL }) => {
     await resetEmpty(request);
+    await script(request, "what should I prioritise today?", { tool: "look", input: { view: "one-thing" } });
     const page = await open(browser, size, baseURL);
     await expect(page.getByText("Say a few jobs into the box below")).toBeVisible();
     await say(page, "what should I prioritise today?");
@@ -52,6 +53,7 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-2] (HOU-149) in the practice household, 'what should I prioritise today?' shows its answer next to the composer without scrolling (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await script(request, "what should I prioritise today?", { tool: "look", input: { view: "one-thing" } });
     const page = await open(browser, size, baseURL);
     await expect(page.getByText("Hang the washing out")).toBeVisible();
     await say(page, "what should I prioritise today?");
@@ -63,6 +65,7 @@ for (const size of ["ipad", "phone"] as const) {
 
 test("[MOM-2] (HOU-149) the answer has a no-guilt dismiss", async ({ page, request }) => {
   await reset(request);
+  await script(request, "if I do one thing, what should it be?", { tool: "look", input: { view: "one-thing" } });
   await login(page);
   await say(page, "if I do one thing, what should it be?");
   const answer = page.getByRole("status", { name: "The house's answer" });

@@ -14,6 +14,7 @@ import {
 } from "@ai-sdk/provider";
 import { ActAction, ConfirmAnswer, ContactRole, HandlerKind, Limits, ModeKind, Practice, ReminderDay, type RoutineParts, ViewKind, Weekday } from "@household/contracts";
 import { readOrder } from "./practice-orders.ts";
+import { scriptedFor } from "../practice-script.ts";
 import { clockWords, dayIn, daysIn, neededByIn, tagsFor } from "./practice-words.ts";
 import { changeFromPhrase, listedReminders, whenFromPhrase, whichListed } from "./practice-reminders.ts";
 import { readChange, readRoutine, whichRoutine } from "./practice-routines.ts";
@@ -470,6 +471,9 @@ function practiceIntent(prompt: string, photo: string | null = null): Call[] | A
   const view = inViewOf(prompt);
   const today = todayOf(prompt);
   const lower = text.toLowerCase();
+  // GT-25: a journey fixed what these words are read as, so its setup needs no reading of words.
+  const scripted = scriptedFor(text);
+  if (scripted !== undefined) return scripted;
 
   if (channel === "email") return deliveryCall(text, today);
 

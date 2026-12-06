@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { evidence, expect, json, login, reset, test } from "./fixtures.ts";
+import { evidence, expect, json, login, reset, script, test } from "./fixtures.ts";
 
 /**
  * RTN-4: a routine's sessions, once placed, are on their owner's own Google calendar as events the app
@@ -18,6 +18,9 @@ test("[RTN-4] say yes to a routine and its sessions this week go on your own cal
     await box.fill(text);
     await page.getByRole("button", { name: "Send" }).click();
   };
+  // GT-25: what the model reads is fixed: the routine as typed fields, then yes to it (In view 5, the routine waiting).
+  await script(request, "Schedule bike rides three times a week, about an hour", { tool: "schedule", input: { kind: "routine", what: "Bike rides", count: { times: 3, per: "week" }, minutes: 60, attrs: { conditions: [] }, when: {} } });
+  await script(request, "yes", { tool: "confirm", input: { refs: [5], answer: "save" } });
   await say("Schedule bike rides three times a week, about an hour");
   await expect(page.getByText("Here's what I understood: Bike rides, 3 times a week, 1 hour. Shall I save it, or is there anything to change?")).toBeVisible();
   await say("yes");

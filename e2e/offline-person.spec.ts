@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { evidence, expect, login, loginWithForm, reset, say, test } from "./fixtures.ts";
+import { evidence, expect, login, loginWithForm, reset, say, script, test } from "./fixtures.ts";
 
 /**
  * HOU-165: offline views are per person. Priya and Tom share the kitchen iPad: what the worker kept
@@ -23,6 +23,7 @@ test("[HOME-6] (HOU-165) on a shared iPad one person's offline views never show 
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
   await page.reload();
   await expect(page.getByText("Hang the washing out")).toBeVisible();
+  await script(request, "remind me to ring the dentist", { tool: "schedule", input: { kind: "reminder", what: "Ring the dentist", who: ["me"], when: {} } });
   await say(page, "remind me to ring the dentist");
   await expect(page.getByText("“remind me to ring the dentist”")).toBeVisible();
   // She also looks at the week; Tom never does, so only her copy of it could ever be on the iPad.

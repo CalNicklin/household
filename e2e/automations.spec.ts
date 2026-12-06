@@ -2,16 +2,18 @@ import { Limits } from "@household/contracts";
 import type { APIRequestContext } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { evidence, expect, json, login, ownStack, phone, reset, say, test, timer } from "./fixtures.ts";
+import { evidence, expect, json, login, ownStack, phone, reset, say, script, test, timer } from "./fixtures.ts";
 
 test.beforeEach(async ({ request }) => reset(request));
 
-// FB-3: the words below only start a shopping run (the model's reading of them is the evals' part, AUT-1);
-// these journeys check what the sealed helper, its run log and its permissions do with it.
+// GT-25: the words below only start a shopping run, so what the model reads from them is fixed (reading
+// them is the evals' part, AUT-1); these journeys check what the sealed helper, its run log and its
+// permissions do with it.
 const shopState = async (request: APIRequestContext) =>
   json(z.object({ orders: z.array(z.unknown()), slotChanges: z.array(z.unknown()).optional() }).passthrough(), await request.get(`http://localhost:${ownStack().shop}/practice-api/basket`));
 
-test("[AUT-1][AUT-6] mention a shopping item and it goes in the basket; the home screen shows the product, and the run's log and screenshots open from it", async ({ page }) => {
+test("[AUT-1][AUT-6] mention a shopping item and it goes in the basket; the home screen shows the product, and the run's log and screenshots open from it", async ({ page, request }) => {
+  await script(request, "we're out of bananas", { tool: "add", input: { kind: "shop", items: [{ text: "bananas" }] } });
   await login(page);
   await say(page, "we're out of bananas");
   // limit: shoppingBudgetMs
@@ -33,6 +35,7 @@ test("[AUT-1][AUT-6] mention a shopping item and it goes in the basket; the home
 test("[AUT-3][AUT-4] no exact match: nothing is added and it asks one question with options to tap; it can never check out or change the slot", async ({ page, request }) => {
   await login(page);
   const before = await shopState(request);
+  await script(request, "we need some oat milk", { tool: "add", input: { kind: "shop", items: [{ text: "oat milk" }] } });
   await say(page, "we need some oat milk");
   // limit: shoppingBudgetMs
   await expect(page.getByText("Which oat milk?")).toBeVisible({ timeout: Limits.shoppingBudgetMs.value });

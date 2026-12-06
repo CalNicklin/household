@@ -65,7 +65,8 @@
           "server/live/**",
           "server/env.ts",
           "server/ports.ts",
-          "server/time.ts"
+          "server/time.ts",
+          "server/practice-script.ts"
         ]
       },
       {

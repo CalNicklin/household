@@ -117,7 +117,7 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
 ## Behaviour kept
 
 - [ ] GT-24 Every remaining test of plain code passes: rules, routers, policy, handlers called with typed input, taps, timers and views. No test sends words to a model, practice or stubbed, and asserts on what it chose or said: those cases are deleted, and evals cover them (GT-27).
-- [ ] GT-25 Every remaining Playwright e2e test passes. A journey that typed words only to set something up gets its setup from a model-free path. A journey that tested what the model did with the words is deleted.
+- [ ] GT-25 Every remaining Playwright e2e test passes. A journey that typed words only to set something up gets its setup from a model-free path: `script` (in `e2e/fixtures.ts`) fixes the exact typed tool calls the practice model makes for those words. A journey that tested what the model did with the words is deleted.
 - [ ] GT-26 The practice model, still used for `pnpm dev` and the preview without a key, sends only the seven generic tools, with In-view numbers. It has no tests of its own.
 - [ ] GT-27 `pnpm eval` gets a baseline on `main` and is run again after, with cases for every handler and the risky readings:
   - "at 8", "730", "tonight", "in an hour", and today's weekday after its time;
