@@ -10,7 +10,7 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
 
 ## Pinning today's behaviour first
 
-- [ ] GT-1 Before any other change, a golden file is captured on `main`. It holds every reply a scripted corpus of messages and taps gets through the real message path on the practice model. The corpus is the `routing.json` phrases and the journeys of every reminder, mode, sitter, routine, list, shop, hand-over, order-email and what-now test. After the work, the same corpus gives byte-identical replies. The only exceptions are listed in the PR, each with its reason. Proven by a golden test (`server/jobs/golden.test.ts`).
+- [x] GT-1 Retired by the owner: tests no longer pin what a model reads or says. A golden file was captured on `main` and kept the replies identical through the tool change (exceptions listed in the PR). After that, the golden test, `routing.json` and `scripts/route-check.ts` were deleted. What the model does with people's words is proven by real-model evals (GT-27) only.
 
 ## Building blocks (contracts first)
 
@@ -101,7 +101,7 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
   A table test covers every cell.
 - [ ] GT-17 A handler may require a read-back before saving (routines do). `schedule` and `change` then leave its things waiting, and `confirm` saves or drops them. Nothing is saved before yes (RTN-1). Proven by tool tests.
 - [ ] GT-18 Each handler words its own outcomes into `say`. One composer joins them, putting a closing question last. The model words the reply, and `clampReply` still enforces MOM-9. Proven by unit tests.
-- [ ] GT-19 Each `toolCalls` record carries the handler `kind`. The job `intent`, `scripts/route-check.ts`, the conversation view (MOM-2) and `server/rules/history.ts` read the kind, not an old tool name. Proven by their tests.
+- [ ] GT-19 Each `toolCalls` record carries the handler `kind`. The job `intent`, the conversation view (MOM-2) and `server/rules/history.ts` read the kind, not an old tool name. Proven by their tests.
 
 ## Contacts
 
@@ -116,9 +116,9 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
 
 ## Behaviour kept
 
-- [ ] GT-24 The golden file (GT-1) matches. Every existing test of a verification line passes with the same user-facing words: CAP-1–10, MOM-1–10, PRO-1–10, RTN-1–4, PRV-1/3/7/8, HOME-*, AUT-1, LRN-4, CH-9 and HOU-*. Only a test's tool calls and inputs may change.
-- [ ] GT-25 Every Playwright e2e test passes, unchanged apart from tool names in fixtures.
-- [ ] GT-26 The practice model sends only the seven generic tools, with In-view numbers. Every `routing.json` phrase routes to the expected tool and kind, and `scripts/route-check.ts` passes on the practice model.
+- [ ] GT-24 Every remaining test of plain code passes: rules, routers, policy, handlers called with typed input, taps, timers and views. No test sends words to a model, practice or stubbed, and asserts on what it chose or said: those cases are deleted, and evals cover them (GT-27).
+- [ ] GT-25 Every remaining Playwright e2e test passes. A journey that typed words only to set something up gets its setup from a model-free path. A journey that tested what the model did with the words is deleted.
+- [ ] GT-26 The practice model, still used for `pnpm dev` and the preview without a key, sends only the seven generic tools, with In-view numbers. It has no tests of its own.
 - [ ] GT-27 `pnpm eval` gets a baseline on `main` and is run again after, with cases for every handler and the risky readings:
   - "at 8", "730", "tonight", "in an hour", and today's weekday after its time;
   - a weekly cron reminder;
@@ -131,7 +131,7 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
   - an order email;
   - "what should I do".
 
-  On the practice model, every case it can read passes. On a real model, the score is at least `main`'s baseline. The PR doesn't merge until that run is done. If the key is refused, the PR says so, and the merge waits.
+  Evals run on a real model, by hand in dev before a PR is opened (`pnpm eval`). They are not a CI gate, because of the API cost. The score is at least `main`'s baseline, and the PR gives the run's result. If the key is refused, the PR says so, and the merge waits.
 
 ## Clean-up and docs
 

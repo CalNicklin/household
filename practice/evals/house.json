@@ -1,0 +1,140 @@
+{
+  "about": "GT-27 evals for `pnpm eval`: one or two messages for each kind of thing the house keeps (backlog items with their tags and deadline, shopping, lists, day statuses, contacts, sitter bookings, deliveries), plus asks that must keep nothing, all with a real model and graded on what the house holds at the end. `dev` cases may be looked at while changing the agent; `held-out` cases are only run to check a change, never used to word the instructions or tools. Text is a pattern matched case-insensitively. Monday 2 November 2026 at 14:00 in London is 2026-11-02T14:00:00Z (GMT); each message is a minute after the last.",
+  "cases": [
+    {
+      "id": "printer-one-item",
+      "set": "dev",
+      "source": "Cal's real sentence (CAP-1): one job, never split into shop items.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "get the canon printer working and connected to laptop so we can print loads of photos up to A3" }],
+      "expect": { "house": { "backlog": [{ "text": "printer", "neededBy": null }] } }
+    },
+    {
+      "id": "fridge-by-friday-lunchtime",
+      "set": "dev",
+      "source": "Cal's garage fridge (HOU-178): a deadline in the words is read into a moment.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "clean the garage fridge ready for collection by Friday lunchtime" }],
+      "expect": { "house": { "backlog": [{ "text": "fridge", "neededBy": "2026-11-06T12:00:00Z" }] } }
+    },
+    {
+      "id": "bike-before-the-weekend",
+      "set": "held-out",
+      "source": "Written for the held-out set (HOU-178): 'before the weekend' is up to the end of Friday.",
+      "person": "tom",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "get the bike fixed before the weekend" }],
+      "expect": { "house": { "backlog": [{ "text": "bike", "neededBy": "2026-11-07T00:00:00Z" }] } }
+    },
+    {
+      "id": "plumber-tags",
+      "set": "dev",
+      "source": "CAP-3: a phone call in office hours is tagged so.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "ring the plumber about the dripping tap" }],
+      "expect": { "house": { "backlog": [{ "text": "plumber", "tags": ["phone-call"], "neededBy": null }] } }
+    },
+    {
+      "id": "oat-milk-and-bread",
+      "set": "dev",
+      "source": "AUT-1: groceries in one sentence are separate shop requests, not backlog.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "we're out of oat milk and bread" }],
+      "expect": { "house": { "shop": ["oat milk", "bread"] } }
+    },
+    {
+      "id": "batteries-on-shopping-list",
+      "set": "dev",
+      "source": "CAP-6: a list named by the person is added to.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "add batteries to the shopping list" }],
+      "expect": { "house": { "listItems": [{ "list": "shopping", "text": "batteries" }] } }
+    },
+    {
+      "id": "away-then-not-saturday",
+      "set": "dev",
+      "source": "MOM-4 / HOU-156: a weekend away, then one day of it taken back.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "we're away this weekend" }, { "text": "we're not away on Saturday after all" }],
+      "expect": { "house": { "modes": [{ "mode": "away", "from": "2026-11-08", "to": "2026-11-08" }], "noModeOn": ["2026-11-07"] } }
+    },
+    {
+      "id": "slow-day-today",
+      "set": "held-out",
+      "source": "MOM-4: a slow day from now.",
+      "person": "tom",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "slow day today, I'm wiped" }],
+      "expect": { "house": { "modes": [{ "mode": "slow", "from": "2026-11-02", "to": "2026-11-02" }] } }
+    },
+    {
+      "id": "hannah-a-sitter",
+      "set": "dev",
+      "source": "GT-22: a contact told about by message, with her role and free days.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "Hannah's a babysitter, she's free Tuesdays and Thursdays" }],
+      "expect": { "house": { "contacts": [{ "name": "Hannah", "role": "sitter", "freeDays": ["tue", "thu"] }] } }
+    },
+    {
+      "id": "jess-doing-thursday",
+      "set": "dev",
+      "source": "PRO-1: a sitter the house knows is booked for a day.",
+      "person": "tom",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "Jess is doing Thursday" }],
+      "expect": { "house": { "bookings": [{ "contact": "Jess", "date": "2026-11-05" }] } }
+    },
+    {
+      "id": "unknown-sitter-asked",
+      "set": "held-out",
+      "source": "GT-5: a name the house doesn't know is asked about, never guessed or added.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "Hannah's doing Thursday" }],
+      "expect": { "house": { "nothingKept": true, "lastReply": "hannah" } }
+    },
+    {
+      "id": "unknown-person-reminder",
+      "set": "dev",
+      "source": "CAP-10: Chloe isn't one of the adults, so the house asks who.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "remind Chloe to ring school" }],
+      "expect": { "house": { "nothingKept": true, "lastReply": "who|chloe" } }
+    },
+    {
+      "id": "bins-every-monday",
+      "set": "dev",
+      "source": "GT-14: a weekly reminder is a cron, first on next Monday.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "remind me every Monday at 7 to put the bins out" }],
+      "expect": { "reminders": [{ "text": "bins", "date": "2026-11-09", "time": "07:00", "cron": "0 7 * * 1", "for": ["priya"], "status": "open" }], "onlyTheseReminders": true }
+    },
+    {
+      "id": "screwfix-delivery",
+      "set": "dev",
+      "source": "CAP-9: an order email with a day, a window and someone needed in.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "email": { "from": "orders@screwfix.com", "subject": "Your Screwfix order is confirmed" }, "text": "Thanks for your order. Delivery: Thursday 5 November, between 8am and 1pm. Someone will need to be in to sign for it." }],
+      "expect": { "house": { "arrivals": [{ "shop": "screwfix", "date": "2026-11-05", "needsSomeoneIn": true }] } }
+    },
+    {
+      "id": "what-should-i-do",
+      "set": "dev",
+      "source": "MOM-2: a question keeps nothing.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "what should I do now?" }],
+      "expect": { "house": { "nothingKept": true } }
+    }
+  ]
+}

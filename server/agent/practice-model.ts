@@ -600,7 +600,7 @@ export function practiceModel(modelId: string, apiKey: string | null = null): La
 /**
  * HOU-156: whether a message's tool calls set the day status for a later day: there is a day-status
  * schedule call and each one names a day in `when.on`. The routing phrases' `ahead` is checked with this,
- * by the practice model's test and by scripts/route-check.ts against a real model.
+ * by the practice model, for the mode it sets.
  */
 export function setsModeAhead(calls: readonly { tool: string; input: unknown }[]): boolean {
   const modes = calls.filter((c) => c.tool === Tool.schedule && typeof c.input === "object" && c.input !== null && "kind" in c.input && c.input.kind === HandlerKind.dayStatus);
