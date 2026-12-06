@@ -10,8 +10,8 @@ const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true },
 } as const;
 
-async function open(browser: Browser, size: keyof typeof SIZES, baseURL: string | undefined, init?: () => void): Promise<Page> {
-  const ctx = await browser.newContext({ ...SIZES[size], ...(baseURL === undefined ? {} : { baseURL }) });
+async function open(browser: Browser, size: keyof typeof SIZES, baseURL: string | undefined, init?: () => void, serviceWorkers: "allow" | "block" = "allow"): Promise<Page> {
+  const ctx = await browser.newContext({ ...SIZES[size], serviceWorkers, ...(baseURL === undefined ? {} : { baseURL }) });
   const page = await ctx.newPage();
   if (init !== undefined) await page.addInitScript(init);
   await login(page);
@@ -93,6 +93,41 @@ for (const size of ["ipad", "phone"] as const) {
     await expect(answer(page).getByText("From the house")).toBeVisible();
     await expect(answer(page)).toBeInViewport({ ratio: 1 });
     await evidence(page, `HOU-159-lists-${size}${engine()}`, { fullPage: false });
+    await page.context().close();
+  });
+
+  test(`[MOM-8] (HOU-149) the composer holds still while a screen's content arrives, so a tap on it then still lands (${size})`, async ({ browser, request, baseURL }) => {
+    await reset(request);
+    // No service worker: it would fetch Week's content itself, where the page's routes can't hold it back.
+    const page = await open(browser, size, baseURL, undefined, "block");
+    await typeAndSend(page, "what should I prioritise today?");
+    await expect(answer(page).getByText("The one thing")).toBeVisible();
+    // Week's content is held back until the composer has been measured, as on a slow connection.
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/api\/trpc\/week/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/week");
+    const toggle = page.getByRole("button", { name: "Today with the house · 1" });
+    await expect(toggle).toBeVisible();
+    const monday = page.getByRole("region", { name: "Monday 2 November" });
+    // Where it is up and down: its width can change by a hair when the web font arrives.
+    const place = async () => {
+      const r = await toggle.boundingBox();
+      return { x: r?.x, y: r?.y, height: r?.height };
+    };
+    const before = await place();
+    // The week was still held back once the composer had been measured: without it the test proves nothing.
+    expect(await monday.count()).toBe(0);
+    release?.();
+    await expect(monday).toBeVisible();
+    expect(await place()).toEqual(before);
+    await toggle.click();
+    await expect(conversation(page).getByText("“what should I prioritise today?”")).toBeVisible();
     await page.context().close();
   });
 

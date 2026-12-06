@@ -58,6 +58,17 @@ a:hover {
   margin: 0 auto;
 }
 
+/*
+ * HOU-149: the composer sits in one place, however long the page. Stuck, the footer is flush with the
+ * bottom of the screen; on a page shorter than the screen it would sit above the page's bottom padding
+ * instead, and jump down when the screen's content arrives (a tap landing then went nowhere). So it
+ * reaches into that padding, and is flush with the bottom either way; its own padding keeps the
+ * safe area.
+ */
+.ds-page > .ds-footer:last-child {
+  margin-bottom: calc(-1 * max(var(--space-page-bottom), env(safe-area-inset-bottom)));
+}
+
 .ds-page__body {
   flex-grow: 1;
   display: flex;
@@ -1276,6 +1287,9 @@ a:hover {
   .ds-page {
     padding: max(var(--space-phone-top), env(safe-area-inset-top)) var(--space-phone-side) max(var(--space-phone-bottom), env(safe-area-inset-bottom));
     gap: var(--space-section);
+  }
+  .ds-page > .ds-footer:last-child {
+    margin-bottom: calc(-1 * max(var(--space-phone-bottom), env(safe-area-inset-bottom)));
   }
   .ds-header {
     flex-direction: column;
