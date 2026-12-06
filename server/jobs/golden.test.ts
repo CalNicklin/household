@@ -44,7 +44,7 @@ const SCENES: Scene[] = [
     name: "capture, shop, lists and what now",
     steps: [
       { clock: "14:00" },
-      ...routed(["capture", "shop", "add_to_list", "today", "what_now"]),
+      ...routed(["add:backlog", "add:shop", "add:list-item", "look:day", "look:one-thing"]),
       {
         say: "add wrapping paper to the christmas presents list",
         person: "tom",
@@ -58,7 +58,7 @@ const SCENES: Scene[] = [
       { clock: "14:00" },
       { say: "remind me tomorrow at 10 to ring the dentist" },
       { say: "remind me on Wednesday at 9 to check BoyBoy's lunchtime nap" },
-      ...routed(["remind", "change_reminders", "cancel_reminders"]),
+      ...routed(["schedule:reminder", "change:reminder", "remove:reminder"]),
       {
         say: "remind me on Wednesday morning to check BoyBoy's lunchtime nap",
         person: "tom",
@@ -100,7 +100,7 @@ const SCENES: Scene[] = [
     name: "modes",
     steps: [
       { clock: "07:12" },
-      ...routed(["set_mode"]),
+      ...routed(["schedule:day-status"]),
       { say: "slow day", person: "tom", channel: Channel.telegram },
       { say: "keep the slow day going until tomorrow" },
       { say: "back to normal" },
@@ -127,7 +127,7 @@ const SCENES: Scene[] = [
       },
       { say: "we need to fix the fence" },
       { say: "Jess's doing Tuesday", person: "tom", channel: Channel.telegram },
-      ...routed(["sitter_booked"]),
+      ...routed(["schedule:booking"]),
       { say: "what should I do now?" },
       { tap: { type: BlockType.backlogPick }, action: ActionKind.notToday },
       { say: "what should I do now?" },
@@ -165,7 +165,7 @@ const SCENES: Scene[] = [
       { say: "schedule piano twice a week", person: "tom" },
       { say: "yes, but evenings only", person: "tom" },
       { say: "no", person: "tom" },
-      ...routed(["draft_routines"]),
+      ...routed(["schedule:routine"]),
       { say: "no" },
       { say: "remind me to practise guitar tonight", person: "tom" },
       { say: "fix the bike's brakes", person: "tom" },
