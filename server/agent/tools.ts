@@ -15,6 +15,7 @@ import {
   ModeKind,
   ModeLabel,
   type Reminder,
+  type ReminderChangeFromWords,
   type RemindFromWordsInput,
   type Routine,
   RoutineAnswer,
@@ -49,6 +50,13 @@ import type { JobScope } from "./scope.ts";
 const personDefaults = { quietStartHour: Limits.defaultQuietStartHour.value, quietEndHour: Limits.defaultQuietEndHour.value };
 
 const NOTHING_PRESSING = { title: "Nothing pressing today", why: "No rule, calendar entry or quick backlog job needs doing now." } as const;
+
+/** HOU-174: a later entry for the same reminder wins: its day if it gives one, and its time (clock, part of the day, minutes from now or none) whole. */
+function mergeChange(earlier: ReminderChangeFromWords | undefined, later: ReminderChangeFromWords): ReminderChangeFromWords {
+  const saysTime = later.clock !== undefined || later.partOfDay !== undefined || later.inMinutes !== undefined || later.noTime !== undefined;
+  if (earlier === undefined || saysTime) return { ...(earlier?.day === undefined ? {} : { day: earlier.day }), ...later };
+  return { ...earlier, ...later };
+}
 
 /**
  * HOU-177 (PRV-1): Done and Not now on a reminder are only ever a person's tap. By message, a reminder
@@ -181,7 +189,7 @@ export function houseTools(scope: JobScope) {
       for (const c of input.changes) {
         const i = merged.findIndex((m) => m.reminder === c.reminder);
         if (i === -1) merged.push(c);
-        else merged[i] = { ...merged[i], ...c };
+        else merged[i] = mergeChange(merged[i], c);
       }
       const unknown = merged.filter((c) => all[c.reminder - 1] === undefined).map((c) => c.reminder);
       if (unknown.length > 0 && unknown.length === merged.length) return { changed: [], ...notListed(unknown, all) };

@@ -266,6 +266,15 @@ function nothingWaiting(text: string): Call[] | null {
   return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routines", input: { changes: [{ routine: 1, ...readChange(text, { timesPerWeek: 1, conditions: [], days: [] }) }] } }] : null;
 }
 
+/** A reminder set, changed or cancelled, a question about one, or null. */
+function reminderIntent(prompt: string, text: string): Call[] | Ask | null {
+  // CAP-10: today, from the Time line ("Monday 2 November (2026-11-02), 14:00" or an ISO time).
+  const today = /\b(\d{4}-\d{2}-\d{2})/.exec(field(prompt, "Time") ?? "")?.[1] ?? "";
+  const call = reminderChangeCall(text, field(prompt, "Reminders coming up"), today) ?? remindCall(text, today);
+  if (call === null) return null;
+  return "say" in call ? call : [call];
+}
+
 /** Message text → tool calls, or a question. Order matters: the most specific phrasing wins. */
 function practiceIntent(prompt: string, photo: string | null = null): Call[] | Ask {
   const text = field(prompt, "Message") ?? "";
@@ -289,12 +298,8 @@ function practiceIntent(prompt: string, photo: string | null = null): Call[] | A
   const routine = routineCall(prompt, text, photo);
   if (routine !== null) return routine;
 
-  // CAP-10: today, from the Time line ("Monday 2 November (2026-11-02), 14:00" or an ISO time).
-  const today = /\b(\d{4}-\d{2}-\d{2})/.exec(field(prompt, "Time") ?? "")?.[1] ?? "";
-  const changeReminder = reminderChangeCall(text, field(prompt, "Reminders coming up"), today);
-  if (changeReminder !== null) return "say" in changeReminder ? changeReminder : [changeReminder];
-  const reminder = remindCall(text, today);
-  if (reminder !== null) return "say" in reminder ? reminder : [reminder];
+  const reminder = reminderIntent(prompt, text);
+  if (reminder !== null) return reminder;
   const sitter = /\b([A-Z][a-z]+)(?:'s| is)\s+(?:doing|babysitting|sitting|booked for|coming)\s+(?:on\s+)?(\w+day|tonight|tomorrow)\b/.exec(text);
   if (sitter !== null) return [{ tool: "sitter_booked", input: { sitter: sitter[1], when: sitter[2] } }];
 

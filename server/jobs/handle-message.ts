@@ -79,8 +79,15 @@ async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<s
   return waiting.length === 0 ? null : waitingRoutinesWords(waiting);
 }
 
-/** HOU-174: the reminders a change or cancel can name, numbered as the tools take them; never for an email (PRV-1). */
-async function remindersWords(scope: JobScope, meta: Meta, now: Date): Promise<string | null> {
+/** CAP-10: the day as words and as a date, and the house's own time, so a day or time read from words is right. */
+const houseTime = (now: Date, timeZone: string) => `${longDate(localDate(now, timeZone))} (${localDate(now, timeZone)}), ${localTime(now, timeZone)}`;
+
+/**
+ * HOU-174: the reminders a change or cancel can name, numbered as the tools take them; never for an email
+ * (PRV-1). The ref this message is about goes on the scope, so "this reminder" is always in the list.
+ */
+async function remindersWords(scope: JobScope, meta: Meta, now: Date, about: { ref: string } | null): Promise<string | null> {
+  scope.about = about === null ? null : about.ref;
   if (meta.person === null || meta.channel === Channel.email) return null;
   const rt = jobRuntime();
   const today = localDate(now, rt.timeZone);
@@ -123,13 +130,12 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const refAttachment = m?.attachments.find((a) => a.kind === AttachmentKind.ref);
     const now = rt.ports.clock.now();
     const about = refAttachment?.kind === AttachmentKind.ref ? { ref: refAttachment.ref, title: await subjectFor(scope, refAttachment.ref, localDate(now, rt.timeZone)) } : null;
-    scope.about = about?.ref ?? null;
     const people = await rt.system("job").household.people();
     const personName = people.find((p) => p.id === meta.person)?.name ?? "someone";
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
     const waiting = await waitingWords(meta, messageId, now);
-    const reminders = await remindersWords(scope, meta, now);
+    const reminders = await remindersWords(scope, meta, now, about);
     const earlier = await earlierToday(meta, messageId, now);
     result = await orKeyRefused(() => agent.respond({
       earlier,
@@ -141,8 +147,7 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
       photo,
       waiting,
       reminders,
-      // CAP-10: the day as words and as a date, and the house's own time, so a day or time read from words is right.
-      when: `${longDate(localDate(now, rt.timeZone))} (${localDate(now, rt.timeZone)}), ${localTime(now, rt.timeZone)}`,
+      when: houseTime(now, rt.timeZone),
     }));
     if (meta.person !== null && meta.channel !== Channel.email && words !== "") scope.effects.remember.push(`Said: "${words}"`);
   }

@@ -9,7 +9,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (h: number, m: number) => `${pad(h)}:${pad(m)}`;
 
 /** CAP-10: what each part of the day means as a time, when no clock time was said. */
-export const PART_OF_DAY_TIME: Readonly<Record<PartOfDay, string>> = {
+const PART_OF_DAY_TIME: Readonly<Record<PartOfDay, string>> = {
   [PartOfDay.morning]: "09:00",
   [PartOfDay.midday]: "12:00",
   [PartOfDay.afternoon]: "14:00",
@@ -66,7 +66,7 @@ export function clockIn(text: string, evening: boolean, morning: boolean, nowTim
  * 8" is morning, and otherwise the next 7 to 12 o'clock still to come today (in the morning on a later day).
  * null for a time that can't be (13 o'clock pm).
  */
-export function clockTime(said: { hour: number; minute?: number | undefined; meridiem?: Meridiem | undefined }, evening: boolean, morning: boolean, nowTime: string | null): string | null {
+function clockTime(said: { hour: number; minute?: number | undefined; meridiem?: Meridiem | undefined }, evening: boolean, morning: boolean, nowTime: string | null): string | null {
   const hour = said.hour;
   const minute = said.minute ?? 0;
   if (said.meridiem !== undefined) {
@@ -113,11 +113,12 @@ export function whenFromWords(w: ReminderWhenFromWords, now: Date, timeZone: str
     return { date: localDate(at, timeZone), time: localTime(at, timeZone) };
   }
   const date = w.day === undefined ? (onDate ?? today) : dayOf(w.day, today);
-  // "Monday at 9" said on Monday afternoon: the time read as on any later day, today if it's still to come, else next week's.
+  // Today's weekday with a time ("Monday at 9am", "Monday morning" said on Monday afternoon): today if that
+  // time is still to come, read as any time today is; once it has gone, next week's.
   if (date === today && isWeekday(w.day) && (w.clock !== undefined || w.partOfDay !== undefined)) {
-    const later = whenFromWords({ ...w, day: undefined }, now, timeZone, addLocalDays(today, 7));
-    if (later === null || later.time === null) return later;
-    return later.time > localTime(now, timeZone) ? { date: today, time: later.time } : later;
+    const todays = whenFromWords({ ...w, day: ReminderDay.today }, now, timeZone);
+    if (todays === null || (todays.time !== null && todays.time > localTime(now, timeZone))) return todays;
+    return whenFromWords({ ...w, day: undefined }, now, timeZone, addLocalDays(today, 7));
   }
   const evening = w.partOfDay === PartOfDay.evening || w.partOfDay === PartOfDay.tonight || w.partOfDay === PartOfDay.afternoon;
   const morning = w.partOfDay === PartOfDay.morning;
@@ -139,7 +140,11 @@ export function retimeFromWords(w: Omit<ReminderChangeFromWords, "reminder">, r:
   const today = localDate(now, timeZone);
   if (w.noTime === true) return { date: w.day === undefined ? r.date : dayOf(w.day, today), time: null };
   if (saysATime(w)) return whenFromWords(w, now, timeZone, r.date);
-  return w.day === undefined ? null : { date: dayOf(w.day, today), time: r.time };
+  if (w.day === undefined) return null;
+  const date = dayOf(w.day, today);
+  // "Move it to Monday" on Monday after its time: next Monday's, as for a reminder set.
+  const gone = date === today && isWeekday(w.day) && r.time !== null && r.time <= localTime(now, timeZone);
+  return { date: gone ? addLocalDays(today, 7) : date, time: r.time };
 }
 
 /**
@@ -213,6 +218,9 @@ export const reminderDayWords = (date: LocalDate, today: LocalDate) => (date ===
  */
 const listText = (text: string) =>
   text
+    // Look-alikes ("（About）", "；") first become the characters they look like; invisible ones go.
+    .normalize("NFKC")
+    .replace(/\p{Cf}+/gu, "")
     .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
     .replace(/;/g, ",")
     .replace(/\(/g, "[")
