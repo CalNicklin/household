@@ -26,8 +26,8 @@ import { atLocal } from "../server/time.ts";
  * MODEL_PROVIDER and MODEL_ID choose the model (default anthropic / claude-opus-5-5); MODEL_PROVIDER=practice
  * runs the same phrases through the practice model.
  */
-const zPhrases = z.object({ phrases: z.array(z.object({ text: z.string(), expect: z.array(z.array(z.string())), ahead: z.boolean().optional(), note: z.string().optional() })) });
-const { phrases } = zPhrases.parse(JSON.parse(readFileSync(new URL("../practice/phrases/routing.json", import.meta.url), "utf8")));
+const zPhrases = z.object({ reminders: z.string(), phrases: z.array(z.object({ text: z.string(), expect: z.array(z.array(z.string())), ahead: z.boolean().optional(), note: z.string().optional() })) });
+const { reminders, phrases } = zPhrases.parse(JSON.parse(readFileSync(new URL("../practice/phrases/routing.json", import.meta.url), "utf8")));
 
 const pg = await ensurePostgres();
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(pg.url).hostname)) throw new Error("route-check only runs against a Postgres on this machine");
@@ -48,7 +48,7 @@ try {
     const scope = jobScope(rt, `route-${i}`, `route-msg-${i}`, "priya", Channel.app);
     let reply = "";
     try {
-      reply = (await new HouseAgent(scope).respond({ text: p.text, personName: "Priya", channel: Channel.app, about: null, memory: [], when: rt.ports.clock.now().toISOString() })).reply;
+      reply = (await new HouseAgent(scope).respond({ text: p.text, personName: "Priya", channel: Channel.app, about: null, memory: [], reminders, when: rt.ports.clock.now().toISOString() })).reply;
     } catch (e) {
       reply = `error: ${e instanceof Error ? e.message : String(e)}`;
     }

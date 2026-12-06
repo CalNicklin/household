@@ -14,9 +14,12 @@ import {
 } from "@ai-sdk/provider";
 import { Limits, Practice, RoutineAnswer, type RoutineParts } from "@household/contracts";
 import { guessTags } from "../rules/tags.ts";
+import { changeFromPhrase, listedReminders, whenFromPhrase, whichListed } from "./practice-reminders.ts";
 import { readChange, readRoutine, whichRoutine } from "./practice-routines.ts";
 
 type Call = { tool: string; input: Record<string, unknown> };
+/** What the practice model does with a message: call tools, or (as a real model would) just ask. */
+type Ask = { say: string };
 
 const zeroUsage = (input: number, output: number): LanguageModelV4Usage => ({
   inputTokens: { total: input, noCache: input, cacheRead: 0, cacheWrite: 0 },
@@ -68,8 +71,8 @@ const splitItems = (s: string) =>
 const REMIND = /^(?:please\s+)?(?:can you\s+)?(?:remind\s+((?:me|us|[a-z]+)(?:(?:\s*,\s*|\s+and\s+)(?:me|us|[a-z]+))*)|don'?t\s+let\s+(me|us)\s+forget)\b\s*(.*)$/i;
 const WHEN = /\b(tonight|this (?:evening|afternoon|morning)|tomorrow(?: (?:morning|afternoon|evening|night))?|later(?: today| on)?|at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|in (?:an?|\d+|half an?) (?:hours?|minutes?|mins?)|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
-/** "remind us to discuss Wise Owls tonight" → remind({ text, for, when }), or null. */
-function remindCall(text: string): Call | null {
+/** "remind us to discuss Wise Owls tonight" → remind({ text, for, day, clock, partOfDay, inMinutes }), a question, or null. */
+function remindCall(text: string, today: string): Call | Ask | null {
   const m = REMIND.exec(text.trim());
   if (m === null) return null;
   const who = (m[1] ?? m[2] ?? "me").split(/\s*,\s*|\s+and\s+/i).filter((w) => w !== "");
@@ -89,7 +92,9 @@ function remindCall(text: string): Call | null {
     }
   }
   if (rest === "") return null;
-  return { tool: "remind", input: { text: rest.replace(/^./, (c) => c.toUpperCase()), for: who, when } };
+  const fields = whenFromPhrase(when, today);
+  if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when ?? ""}".` };
+  return { tool: "remind", input: { text: rest.replace(/^./, (c) => c.toUpperCase()), for: who, ...fields } };
 }
 
 // HOU-174: "cancel the 9 o'clock BoyBoy reminder", "make the BoyBoy reminder 7:30", "move that reminder to Thursday".
@@ -99,17 +104,26 @@ const CHANGE_REMINDER = /^(?:please\s+)?(?:can you\s+)?(?:make|move|change|re-?t
 // HOU-177: "mak eit" as typed on a phone.
 const CHANGE_IT = /^(.*?\breminder)\b.*?\b(?:mak\s?e\s?it|change it to|move it to)\s+(.+?)[.!]*$/i;
 
-/** A person asking to change or cancel a reminder they already have, or null. */
-function reminderChangeCall(text: string, about: string | null): Call | null {
+/**
+ * A person asking to change or cancel a reminder they already have: change_reminders or cancel_reminders
+ * naming them by their numbers in "Reminders coming up", a question when it can't tell which, or null.
+ */
+function reminderChangeCall(text: string, listing: string | null, today: string): Call | Ask | null {
   // "make a reminder to…", "set a new reminder": setting one, never changing one already set.
   if (/\b(?:a|an|new|another)\s+reminder\b/i.test(text)) return null;
-  const ref = about?.startsWith("reminder:") === true ? about : null;
   const cancel = CANCEL_REMINDER.exec(text.trim());
-  if (cancel?.[1] !== undefined) return { tool: "cancel_reminder", input: { which: cancel[1], ref } };
   // Cal's own words (2 Nov): "BoyBoy reminder on Wednesday 4th should be earlier than 9 - make it 730".
-  const change = CHANGE_REMINDER.exec(text.trim()) ?? (/^remind\b/i.test(text.trim()) ? null : CHANGE_IT.exec(text.trim()));
-  if (change?.[1] !== undefined && change[2] !== undefined) return { tool: "change_reminder", input: { which: change[1], ref, when: change[2] } };
-  return null;
+  const change = cancel === null ? (CHANGE_REMINDER.exec(text.trim()) ?? (/^remind\b/i.test(text.trim()) ? null : CHANGE_IT.exec(text.trim()))) : null;
+  const which = cancel?.[1] ?? change?.[1];
+  if (which === undefined) return null;
+  const found = whichListed(listedReminders(listing), which, today);
+  if ("say" in found) return found;
+  if (cancel !== null) return { tool: "cancel_reminders", input: { reminders: found.numbers } };
+  const when = change?.[2] ?? "";
+  const fields = changeFromPhrase(when, today);
+  if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when}".` };
+  if (Object.keys(fields).length === 0) return { say: `What time should it be? I couldn't tell from "${when}".` };
+  return { tool: "change_reminders", input: { changes: found.numbers.map((reminder) => ({ reminder, ...fields })) } };
 }
 
 /** "slow day", "we're away this weekend", "back to normal" → set_mode, or nothing. */
@@ -252,8 +266,8 @@ function nothingWaiting(text: string): Call[] | null {
   return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routines", input: { changes: [{ routine: 1, ...readChange(text, { timesPerWeek: 1, conditions: [], days: [] }) }] } }] : null;
 }
 
-/** Message text → tool calls. Order matters: the most specific phrasing wins. */
-function practiceIntent(prompt: string, photo: string | null = null): Call[] {
+/** Message text → tool calls, or a question. Order matters: the most specific phrasing wins. */
+function practiceIntent(prompt: string, photo: string | null = null): Call[] | Ask {
   const text = field(prompt, "Message") ?? "";
   const about = field(prompt, "About ref");
   const channel = field(prompt, "Channel");
@@ -275,10 +289,12 @@ function practiceIntent(prompt: string, photo: string | null = null): Call[] {
   const routine = routineCall(prompt, text, photo);
   if (routine !== null) return routine;
 
-  const changeReminder = reminderChangeCall(text, about);
-  if (changeReminder !== null) return [changeReminder];
-  const reminder = remindCall(text);
-  if (reminder !== null) return [reminder];
+  // CAP-10: today, from the Time line ("Monday 2 November (2026-11-02), 14:00" or an ISO time).
+  const today = /\b(\d{4}-\d{2}-\d{2})/.exec(field(prompt, "Time") ?? "")?.[1] ?? "";
+  const changeReminder = reminderChangeCall(text, field(prompt, "Reminders coming up"), today);
+  if (changeReminder !== null) return "say" in changeReminder ? changeReminder : [changeReminder];
+  const reminder = remindCall(text, today);
+  if (reminder !== null) return "say" in reminder ? reminder : [reminder];
   const sitter = /\b([A-Z][a-z]+)(?:'s| is)\s+(?:doing|babysitting|sitting|booked for|coming)\s+(?:on\s+)?(\w+day|tonight|tomorrow)\b/.exec(text);
   if (sitter !== null) return [{ tool: "sitter_booked", input: { sitter: sitter[1], when: sitter[2] } }];
 
@@ -327,6 +343,7 @@ function decide(options: LanguageModelV4CallOptions): { content: LanguageModelV4
     return { content: [{ type: "text", text: first }], finishReason: { unified: "stop", raw: undefined } };
   }
   const calls = practiceIntent(prompt, user === undefined ? null : photoWordsOf(user.content));
+  if ("say" in calls) return { content: [{ type: "text", text: calls.say }], finishReason: { unified: "stop", raw: undefined } };
   return {
     content: calls.map((c, i) => ({ type: "tool-call" as const, toolCallId: `call-${i}`, toolName: c.tool, input: JSON.stringify(c.input) })),
     finishReason: { unified: "tool-calls", raw: undefined },

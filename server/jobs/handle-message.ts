@@ -2,13 +2,15 @@ import { DBOS } from "@dbos-inc/dbos-sdk";
 import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, Limits, type TimerKind } from "@household/contracts";
 import { type AgentResult, HouseAgent } from "../agent/agent.ts";
 import { isKeyRefused } from "../agent/model.ts";
-import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/scope.ts";
+import { remindersInView } from "../agent/reminders.ts";
+import { type Effects, emptyEffects, type JobScope, jobScope, type ToolCall } from "../agent/scope.ts";
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
 import { chatHistory, type ChatTurn, notKept, shownInChat } from "../rules/history.ts";
+import { remindersListWords } from "../rules/remind.ts";
 import { waitingRoutinesWords, waitingSince } from "../rules/routine.ts";
-import { localDate, longDate, startOfLocalDay } from "../time.ts";
+import { localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { modelKeyOf } from "./model-key.ts";
 import { applyEffects, type ReplanFailure } from "./effects.ts";
@@ -77,6 +79,16 @@ async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<s
   return waiting.length === 0 ? null : waitingRoutinesWords(waiting);
 }
 
+/** HOU-174: the reminders a change or cancel can name, numbered as the tools take them; never for an email (PRV-1). */
+async function remindersWords(scope: JobScope, meta: Meta, now: Date): Promise<string | null> {
+  if (meta.person === null || meta.channel === Channel.email) return null;
+  const rt = jobRuntime();
+  const today = localDate(now, rt.timeZone);
+  const listed = await remindersInView(rt.system("job").backlog, today, scope.about);
+  scope.remindersShown = listed.map((r) => r.id);
+  return listed.length === 0 ? null : remindersListWords(listed, today, scope.about);
+}
+
 /**
  * MOM-10: everything this person and the house said in the app today, before this message, so the
  * model reads the day's chat as a chatbot would. Only the app's chat (other channels are their own),
@@ -111,11 +123,13 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const refAttachment = m?.attachments.find((a) => a.kind === AttachmentKind.ref);
     const now = rt.ports.clock.now();
     const about = refAttachment?.kind === AttachmentKind.ref ? { ref: refAttachment.ref, title: await subjectFor(scope, refAttachment.ref, localDate(now, rt.timeZone)) } : null;
+    scope.about = about?.ref ?? null;
     const people = await rt.system("job").household.people();
     const personName = people.find((p) => p.id === meta.person)?.name ?? "someone";
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
     const waiting = await waitingWords(meta, messageId, now);
+    const reminders = await remindersWords(scope, meta, now);
     const earlier = await earlierToday(meta, messageId, now);
     result = await orKeyRefused(() => agent.respond({
       earlier,
@@ -126,7 +140,9 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
       memory,
       photo,
       waiting,
-      when: `${longDate(localDate(now, rt.timeZone))} ${now.toISOString().slice(11, 16)}Z`,
+      reminders,
+      // CAP-10: the day as words and as a date, and the house's own time, so a day or time read from words is right.
+      when: `${longDate(localDate(now, rt.timeZone))} (${localDate(now, rt.timeZone)}), ${localTime(now, rt.timeZone)}`,
     }));
     if (meta.person !== null && meta.channel !== Channel.email && words !== "") scope.effects.remember.push(`Said: "${words}"`);
   }

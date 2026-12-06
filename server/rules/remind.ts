@@ -1,7 +1,6 @@
-import { type LocalDate, type Person, type Reminder, Section } from "@household/contracts";
-import { addLocalDays, localDate, localTime } from "../time.ts";
+import { type LocalDate, Meridiem, PartOfDay, type Person, type Reminder, type ReminderChangeFromWords, ReminderDay, ReminderStatus, type ReminderWhenFromWords, Section, Weekday } from "@household/contracts";
+import { addLocalDays, localDate, localTime, longDate, weekdayOf } from "../time.ts";
 import { adultsOf, nameOf } from "./day.ts";
-import { dayIn } from "./when.ts";
 
 /** CAP-10: when a reminder is for: a day, and a time of day or none ("later today"). */
 export type ReminderWhen = { date: LocalDate; time: string | null };
@@ -9,17 +8,23 @@ export type ReminderWhen = { date: LocalDate; time: string | null };
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (h: number, m: number) => `${pad(h)}:${pad(m)}`;
 
-/** Times of day said in words, with no clock time: what each one means. */
-export const PART_OF_DAY: readonly { words: RegExp; time: string }[] = [
-  { words: /\btonight\b/, time: "20:00" },
-  { words: /\bevening\b/, time: "19:00" },
-  { words: /\bafternoon\b/, time: "14:00" },
-  { words: /\bmorning\b/, time: "09:00" },
-  { words: /\b(noon|midday|lunchtime)\b/, time: "12:00" },
-];
+/** CAP-10: what each part of the day means as a time, when no clock time was said. */
+export const PART_OF_DAY_TIME: Readonly<Record<PartOfDay, string>> = {
+  [PartOfDay.morning]: "09:00",
+  [PartOfDay.midday]: "12:00",
+  [PartOfDay.afternoon]: "14:00",
+  [PartOfDay.evening]: "19:00",
+  [PartOfDay.tonight]: "20:00",
+};
 
-/** A day named in a way `dayIn` could not settle ("Tuesday 4 November" when the 4th is a Wednesday). */
-const NAMES_A_DAY = /\b(mon|tues?|wed(?:nes)?|thur?s?|fri|satur|sun)(day)?\b|\b\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b20\d{2}-\d{2}-\d{2}\b/;
+/** Times of day said in words, with no clock time: what each one means (a backlog item's deadline reads these). */
+export const PART_OF_DAY: readonly { words: RegExp; time: string }[] = [
+  { words: /\btonight\b/, time: PART_OF_DAY_TIME.tonight },
+  { words: /\bevening\b/, time: PART_OF_DAY_TIME.evening },
+  { words: /\bafternoon\b/, time: PART_OF_DAY_TIME.afternoon },
+  { words: /\bmorning\b/, time: PART_OF_DAY_TIME.morning },
+  { words: /\b(noon|midday|lunchtime)\b/, time: PART_OF_DAY_TIME.midday },
+];
 
 /** A date written out, whose digits are never a clock time. */
 const WRITTEN_DATE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/;
@@ -28,7 +33,7 @@ const WRITTEN_DATE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]
  * A clock time as written: "8pm", "at 8", "8:30", "9 o'clock", or run together as people type it on a
  * phone ("730", "1915"; HOU-174). The hour, the minute, and am or pm if it was said.
  */
-function clockWords(text: string): { hour: number; minute: number; meridiem: "am" | "pm" | undefined } | null {
+export function clockWords(text: string): { hour: number; minute: number; meridiem: "am" | "pm" | undefined } | null {
   const explicit = /\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/.exec(text);
   const bare =
     explicit ??
@@ -52,13 +57,21 @@ function clockWords(text: string): { hour: number; minute: number; meridiem: "am
  */
 export function clockIn(text: string, evening: boolean, morning: boolean, nowTime: string | null): string | null {
   const said = clockWords(text);
-  if (said === null) return null;
-  let hour = said.hour;
-  const minute = said.minute;
-  const meridiem = said.meridiem;
-  if (meridiem !== undefined) {
+  return said === null ? null : clockTime(said, evening, morning, nowTime);
+}
+
+/**
+ * CAP-10: a clock time as said (an hour, minutes, and am or pm if said) as a time of day. An hour with
+ * no am or pm is read as people say it: "tonight at 8" and "at 3" are afternoon or evening, "morning at
+ * 8" is morning, and otherwise the next 7 to 12 o'clock still to come today (in the morning on a later day).
+ * null for a time that can't be (13 o'clock pm).
+ */
+export function clockTime(said: { hour: number; minute?: number | undefined; meridiem?: Meridiem | undefined }, evening: boolean, morning: boolean, nowTime: string | null): string | null {
+  const hour = said.hour;
+  const minute = said.minute ?? 0;
+  if (said.meridiem !== undefined) {
     if (hour < 1 || hour > 12) return null;
-    return hhmm((hour % 12) + (meridiem === "pm" ? 12 : 0), minute);
+    return hhmm((hour % 12) + (said.meridiem === Meridiem.pm ? 12 : 0), minute);
   }
   if (hour >= 13 || hour === 0) return hhmm(hour, minute);
   if (evening) return hhmm(hour === 12 ? 12 : hour + 12, minute);
@@ -69,34 +82,56 @@ export function clockIn(text: string, evening: boolean, morning: boolean, nowTim
   return am > nowTime ? am : hhmm(hour + 12, minute);
 }
 
+/** PRO-2: the day a reminder's day means: today, tomorrow, the next such weekday (today included), or the date itself. */
+export function dayOf(day: ReminderWhenFromWords["day"], today: LocalDate): LocalDate {
+  if (day === undefined || day === ReminderDay.today) return today;
+  if (day === ReminderDay.tomorrow) return addLocalDays(today, 1);
+  if (!(Object.values(Weekday) as string[]).includes(day)) return day;
+  for (let n = 0; n < 7; n++) {
+    const d = addLocalDays(today, n);
+    if (weekdayOf(d) === day) return d;
+  }
+  return today;
+}
+
+/** Whether the model read anything about a time of day (a clock time, a part of the day, or "in an hour"). */
+const saysATime = (w: ReminderWhenFromWords) => w.clock !== undefined || w.partOfDay !== undefined || w.inMinutes !== undefined;
+
 /**
- * CAP-10: when a reminder is for, read with the same day rules as everything else (`dayIn`, PRO-2):
- * nothing, "later" or "today" is later today with no time; "tomorrow", a weekday or a date is that day;
- * "tonight", "at 8", "8:30pm", "tomorrow morning" or "in an hour" give a time too. null when it names
- * a day that cannot be settled: the caller asks rather than guesses.
+ * CAP-10: when a reminder is for, from what the model read: nothing, or just today, is later today with
+ * no time; a day is that day; a clock time or a part of the day gives a time too, read by the same rules
+ * as everywhere (`clockTime`, `PART_OF_DAY_TIME`); "in an hour" is an hour from now. A part of the day
+ * already over today ("tonight" at ten past nine) is later today with no time. `onDate` is the day used
+ * when none was said (a reminder's own day, when it is re-timed). null for a clock time that can't be.
  */
-export function reminderWhen(phrase: string | null | undefined, now: Date, timeZone: string, onDate?: LocalDate): ReminderWhen | null {
+export function whenFromWords(w: ReminderWhenFromWords, now: Date, timeZone: string, onDate?: LocalDate): ReminderWhen | null {
   const today = localDate(now, timeZone);
-  const text = (phrase ?? "").toLowerCase().trim();
-  const inSpan = /\bin\s+(an?|\d+)\s+(hour|hr|minute|min)s?\b|\bin\s+half\s+an\s+hour\b/.exec(text);
-  if (inSpan !== null) {
-    const count = inSpan[1] === undefined || inSpan[1] === "a" || inSpan[1] === "an" ? 1 : Number(inSpan[1]);
-    const minutes = text.includes("half an hour") ? 30 : (inSpan[2] ?? "").startsWith("h") ? count * 60 : count;
-    const at = new Date(now.getTime() + minutes * 60_000);
+  if (w.inMinutes !== undefined) {
+    const at = new Date(now.getTime() + w.inMinutes * 60_000);
     return { date: localDate(at, timeZone), time: localTime(at, timeZone) };
   }
-  const named = dayIn(text, today);
-  if (named === null && NAMES_A_DAY.test(text)) return null;
-  // HOU-174: a new time for a reminder with no day said ("make it 7:30") stays on the reminder's day.
-  const date = named ?? onDate ?? today;
-  const evening = /\b(tonight|evening|night|pm)\b/.test(text);
-  const morning = /\bmorning\b/.test(text);
-  const clockTime = clockIn(text, evening, morning, date === today ? localTime(now, timeZone) : null);
-  if (clockTime !== null) return { date, time: clockTime };
-  const part = PART_OF_DAY.find((p) => p.words.test(text));
-  // "tonight" said at ten past nine is still tonight: later today, with no time.
-  if (part === undefined || (date === today && part.time <= localTime(now, timeZone))) return { date, time: null };
-  return { date, time: part.time };
+  const date = w.day === undefined ? (onDate ?? today) : dayOf(w.day, today);
+  const evening = w.partOfDay === PartOfDay.evening || w.partOfDay === PartOfDay.tonight || w.partOfDay === PartOfDay.afternoon;
+  const morning = w.partOfDay === PartOfDay.morning;
+  if (w.clock !== undefined) {
+    const time = clockTime(w.clock, evening, morning, date === today ? localTime(now, timeZone) : null);
+    return time === null ? null : { date, time };
+  }
+  if (w.partOfDay === undefined) return { date, time: null };
+  const time = PART_OF_DAY_TIME[w.partOfDay];
+  return date === today && time <= localTime(now, timeZone) ? { date, time: null } : { date, time };
+}
+
+/**
+ * HOU-174: a reminder's new day and time, from what the model read of a change: a day with no time keeps
+ * its time; a time with no day keeps its day; `noTime` takes the time off. null when the change says
+ * nothing about when, or a clock time that can't be.
+ */
+export function retimeFromWords(w: Omit<ReminderChangeFromWords, "reminder">, r: Pick<Reminder, "date" | "time">, now: Date, timeZone: string): ReminderWhen | null {
+  const today = localDate(now, timeZone);
+  if (w.noTime === true) return { date: w.day === undefined ? r.date : dayOf(w.day, today), time: null };
+  if (saysATime(w)) return whenFromWords(w, now, timeZone, r.date);
+  return w.day === undefined ? null : { date: dayOf(w.day, today), time: r.time };
 }
 
 /**
@@ -153,59 +188,28 @@ export function isDue(r: Pick<Reminder, "date" | "time">, now: Date, timeZone: s
   return r.date < today || (r.date === today && r.time <= localTime(now, timeZone));
 }
 
-/**
- * HOU-174: a reminder's new day and time, from what the person said ("7:30", "make it 730", "Thursday",
- * "tomorrow at 8"). A day with no time keeps the reminder's time; a time with no day keeps its day.
- * null when it names a day that cannot be settled, or says nothing about when.
- */
-export function retimeWhen(phrase: string, r: Pick<Reminder, "date" | "time">, now: Date, timeZone: string): ReminderWhen | null {
-  const text = phrase.toLowerCase().trim();
-  if (text === "") return null;
-  const when = reminderWhen(text, now, timeZone, r.date);
-  if (when === null) return null;
-  if (when.time !== null) return when;
-  // Nothing about the time: "later today" has none; a day alone ("move it to Thursday") keeps its time.
-  if (/\b(later|no time|any ?time|sometime)\b/.test(text)) return { date: when.date, time: null };
-  if (dayIn(text, localDate(now, timeZone)) !== null) return { date: when.date, time: r.time };
-  return null;
-}
+/** A closed reminder's state, said in a list. */
+export const CLOSED_WORD: Readonly<Record<Exclude<ReminderStatus, "open">, string>> = {
+  [ReminderStatus.done]: "done",
+  [ReminderStatus.moved]: "on the Backlog",
+  [ReminderStatus.cancelled]: "cancelled",
+};
 
-/** Words that say which reminder, not what it is about. */
-const NOT_ABOUT = new Set(
-  "the a an my our your his her their this that these those one ones reminder reminders remind me us it for to on at in of and about please can you could set i we cancel delete remove scrap drop change move make push bring earlier later instead o'clock oclock clock am pm today tonight tomorrow morning afternoon evening night monday tuesday wednesday thursday friday saturday sunday".split(" "),
-);
-
-/** The words in what they said that say what a reminder is about. */
-const aboutWords = (text: string) => (text.match(/[a-z][a-z']+/g) ?? []).map((w) => w.replace(/'s$/, "")).filter((w) => w.length >= 3 && !NOT_ABOUT.has(w));
-
-/** HOU-177: whether what they said picks reminders out at all (a day, a time or what it's about), unlike "that one". */
-export function saysWhich(which: string): boolean {
-  const text = which.toLowerCase();
-  return NAMES_A_DAY.test(text) || /\b(today|tonight|tomorrow)\b/.test(text) || clockWords(text) !== null || aboutWords(text).length > 0;
-}
+/** "today", "tomorrow" or "Wednesday 4 November". */
+export const reminderDayWords = (date: LocalDate, today: LocalDate) => (date === today ? "today" : date === addLocalDays(today, 1) ? "tomorrow" : longDate(date));
 
 /**
- * HOU-174: which of the open reminders a person means ("the BoyBoy reminder", "the 9 o'clock one",
- * "Wednesday's reminder"). Every reminder that fits what they said: one is the one, none or several
- * means asking, never guessing. A day or clock time in what they said narrows it; so do the words.
+ * HOU-174: the reminders a change or cancel can name, numbered as the tools take them, for the prompt:
+ * "1. Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap; 2. today (2026-11-02): Lock the shed
+ * (cancelled)". A closed one is marked, so the house can say what became of it; the one this message is
+ * about is marked too. No ";" inside an item, which would read as the next.
  */
-export function matchReminders<R extends Pick<Reminder, "text" | "date" | "time">>(open: readonly R[], which: string, today: LocalDate): R[] {
-  const text = which.toLowerCase();
-  let found = [...open];
-  if (NAMES_A_DAY.test(text) || /\b(today|tonight|tomorrow)\b/.test(text)) {
-    // A day said but not settled ("Tuesday 4 November" when the 4th is a Wednesday) matches nothing: ask.
-    const day = dayIn(text, today);
-    if (day === null) return [];
-    found = found.filter((r) => r.date === day);
-  }
-  const clock = clockWords(text);
-  if (clock !== null) {
-    const hours = clock.meridiem === undefined ? [clock.hour % 24, (clock.hour + 12) % 24] : [(clock.hour % 12) + (clock.meridiem === "pm" ? 12 : 0)];
-    found = found.filter((r) => r.time !== null && hours.some((h) => r.time === hhmm(h, clock.minute)));
-  }
-  const words = aboutWords(text);
-  if (words.length === 0) return found;
-  const score = (r: R) => words.filter((w) => r.text.toLowerCase().includes(w)).length;
-  const best = Math.max(0, ...found.map(score));
-  return best === 0 ? [] : found.filter((r) => score(r) === best);
+export function remindersListWords(listed: readonly Reminder[], today: LocalDate, about: string | null): string {
+  return listed
+    .map((r, i) => {
+      const state = r.status === ReminderStatus.open ? "" : ` (${CLOSED_WORD[r.status]})`;
+      const mark = about === `reminder:${r.id}` ? " (About)" : "";
+      return `${i + 1}. ${reminderDayWords(r.date, today)} (${r.date})${r.time === null ? "" : ` at ${r.time}`}: ${r.text.replace(/;/g, ",")}${state}${mark}`;
+    })
+    .join("; ");
 }

@@ -1,6 +1,6 @@
-import { ActionKind, ActorKind, type Block, BlockType, Channel, ReminderStatus, TimerKind } from "@household/contracts";
+import { ActionKind, ActorKind, type Block, BlockType, Channel, Meridiem, ReminderStatus, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { findReminder } from "../agent/reminders.ts";
+import { remindersInView } from "../agent/reminders.ts";
 import { jobScope } from "../agent/scope.ts";
 import { respond } from "../agent/respond.ts";
 import { houseTools } from "../agent/tools.ts";
@@ -61,6 +61,20 @@ describe("HOU-174: a reminder is moved or cancelled when a person asks, never du
     expect(await upcoming()).toHaveLength(1);
   });
 
+  test("[CAP-10][PRV-1] the tools take reminders by their number in 'Reminders coming up': one not listed changes nothing and asks; a cancelled one is said so, never another in its place", async () => {
+    const tools = houseTools(jobScope(h.rt, "j", "typed-message", "tom", Channel.app));
+    const listed = await remindersInView(h.rt.system("t").backlog, MON, null);
+    const nine = listed.findIndex((r) => r.time === "09:00" && r.text.startsWith("Check BoyBoy")) + 1;
+    expect(await tools.change_reminders.execute?.({ changes: [{ reminder: 20, clock: { hour: 7 } }] }, {})).toMatchObject({
+      changed: [],
+      error: expect.stringContaining("No reminder numbered 20"),
+      say: expect.stringContaining("I couldn't tell which reminder you mean. Coming up: 07:30 Wednesday 4 November: Check BoyBoy's lunchtime nap"),
+    });
+    expect(await tools.cancel_reminders.execute?.({ reminders: [nine] }, {})).toEqual({ cancelled: [], say: "09:00 Wednesday 4 November: Check BoyBoy's lunchtime nap. That reminder was cancelled. Nothing was changed." });
+    expect(await tools.remind.execute?.({ text: "Ring school", clock: { hour: 13, meridiem: Meridiem.pm } }, {})).toMatchObject({ set: false, say: "What time should it be?" });
+    expect((await upcoming()).map((r) => r.time)).toEqual(["07:30"]);
+  });
+
   test("[CAP-10][PRV-1] Change time and Delete on a reminder on Today: a person's tap moves it on the screen, then takes it off", async () => {
     await said("remind me tonight to lock the shed");
     const block = (await reminderBlocks(MON)).find((b) => b.title === "Lock the shed");
@@ -81,14 +95,12 @@ describe("HOU-174: a reminder is moved or cancelled when a person asks, never du
     await expect(job.backlog.changeReminder({ id: r.id, date: WED, time: "06:00", sourceMessage: "this-message" })).rejects.toThrow(/PRV-1/);
     await expect(job.backlog.cancelReminder({ id: r.id, sourceMessage: "this-message" })).rejects.toThrow(/PRV-1/);
     await expect(h.rt.system("t").backlog.cancelReminder({ id: r.id, sourceMessage: "x" })).rejects.toThrow(/PRV-1|needs a person/);
-    // The reminder they are looking at (the About ref) is used only when it fits what they said.
-    const app = jobScope(h.rt, "j", "app-message", "tom", Channel.app);
-    expect(await findReminder(app, "that one", `reminder:${r.id}`)).toEqual({ reminder: r });
-    expect(await findReminder(app, "the swimming reminder", `reminder:${r.id}`)).toMatchObject({ say: expect.stringContaining("I couldn't tell which reminder") });
+    // The reminder they are looking at (the About ref) is always in the list the tools number.
+    expect((await remindersInView(h.rt.system("t").backlog, MON, `reminder:${r.id}`)).map((x) => x.id)).toContain(r.id);
     // An email's words are someone else's (a forwarded order), never the person asking: neither tool changes anything.
     const email = houseTools(jobScope(h.rt, "j", "email-message", "tom", Channel.email));
-    expect(await email.cancel_reminder.execute?.({ which: "the BoyBoy reminder", ref: `reminder:${r.id}` }, {})).toEqual({ cancelled: false, say: "" });
-    expect(await email.change_reminder.execute?.({ which: "the BoyBoy reminder", ref: `reminder:${r.id}`, when: "06:00" }, {})).toEqual({ changed: false, say: "" });
+    expect(await email.cancel_reminders.execute?.({ reminders: [1] }, {})).toEqual({ cancelled: [], say: "" });
+    expect(await email.change_reminders.execute?.({ changes: [{ reminder: 1, clock: { hour: 6 } }] }, {})).toEqual({ changed: [], say: "" });
     // Nor through respond, the agent's general tap tool: Change time and Delete aren't actions it takes.
     expect(await email.respond.inputSchema?.["~standard"].validate({ ref: `reminder:${r.id}`, action: ActionKind.cancel })).toHaveProperty("issues");
     expect(await respond(jobScope(h.rt, "j", "email-message", "tom", Channel.email), `reminder:${r.id}`, ActionKind.cancel, null)).toBe("");

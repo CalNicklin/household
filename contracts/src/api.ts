@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
 import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
+import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zMeridiem, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zPartOfDay, zReminderDay, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
 
@@ -21,6 +21,59 @@ export const zRemindInput = z.object({
   index: z.number().int().min(0).optional(),
 });
 export const zLocalDateRangeInput = z.object({ from: z.iso.date(), to: z.iso.date() });
+/**
+ * CAP-10: when a reminder is for, as the model read it from someone's words. Rules turn these into a day
+ * and a time (server/rules/remind.ts): nothing said is later today with no time.
+ */
+export const zReminderWhenFromWords = z.object({
+  day: z
+    .union([zReminderDay, zWeekday, z.iso.date()])
+    .optional()
+    .describe("The day they said: 'today' (also for 'tonight', 'later'), 'tomorrow', a weekday ('wed' for 'Wednesday': the next one, today included), or a date they named as YYYY-MM-DD. Leave out if they named no day."),
+  clock: z
+    .object({
+      hour: z.number().int().min(0).max(23).describe("The hour as they said it: 8 for 'at 8' or '8pm', 19 for '19:15', 7 for '730'."),
+      minute: z.number().int().min(0).max(59).optional().describe("Minutes past the hour: 30 for '7:30' or '730'. Leave out for 'at 8'."),
+      meridiem: zMeridiem.optional().describe("am or pm, only if they said it. Leave out for 'at 8': the house works out which 8 o'clock."),
+    })
+    .optional()
+    .describe("A clock time, only if they said one."),
+  partOfDay: zPartOfDay
+    .optional()
+    .describe("A part of the day they said: morning, midday (also noon, lunchtime), afternoon, evening, tonight. Give it with a clock time too ('tonight at 8'), so 8 is evening."),
+  inMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(7 * 24 * 60)
+    .optional()
+    .describe("For 'in an hour' (60), 'in half an hour' (30), 'in 20 minutes' (20). Leave out day, clock and partOfDay then."),
+});
+export type ReminderWhenFromWords = z.infer<typeof zReminderWhenFromWords>;
+/** CAP-10: the agent's remind input. */
+export const zRemindFromWordsInput = zReminderWhenFromWords.extend({
+  text: z.string().trim().min(1).max(200).describe("The thing to do, in their words without 'remind me to': 'Call the dentist', 'Put the bins out'."),
+  for: z
+    .array(z.string().trim().min(1).max(40))
+    .max(10)
+    .optional()
+    .describe("Who: 'me', 'us' (every adult), or adults by the name the house knows them by. Leave out for 'me'."),
+});
+export type RemindFromWordsInput = z.infer<typeof zRemindFromWordsInput>;
+/** HOU-174: a change to one reminder in 'Reminders coming up': its number, and its new day or time. */
+// limit: remindersListed
+export const zReminderChangeFromWords = zReminderWhenFromWords.extend({
+  reminder: z.number().int().min(1).max(Limits.remindersListed.value).describe("The reminder's number in 'Reminders coming up'."),
+  noTime: z.boolean().optional().describe("true for 'later', 'any time', 'no time': it stays on its day with no time."),
+});
+export type ReminderChangeFromWords = z.infer<typeof zReminderChangeFromWords>;
+// limit: remindersListed
+export const zChangeRemindersInput = z.object({ changes: z.array(zReminderChangeFromWords).min(1).max(Limits.remindersListed.value) });
+export type ChangeRemindersInput = z.infer<typeof zChangeRemindersInput>;
+// limit: remindersListed
+export const zCancelRemindersInput = z.object({ reminders: z.array(z.number().int().min(1).max(Limits.remindersListed.value)).min(1).max(Limits.remindersListed.value).describe("The numbers in 'Reminders coming up' of each reminder to cancel.") });
+export type CancelRemindersInput = z.infer<typeof zCancelRemindersInput>;
+
 /**
  * HOU-174: a person moves or re-times a reminder, or cancels it, when they ask. A job may do it only
  * from the message it is handling (PRV-1), like setting one.

@@ -30,6 +30,10 @@ export type JobScope = {
   toolCalls: ToolCall[];
   /** RTN-1: this message came with a photo, whose words are never a reply to routines waiting. */
   withPhoto: boolean;
+  /** HOU-174: the ref this message is about (the card they replied to), so "this reminder" is in the list the tools number. */
+  about: string | null;
+  /** HOU-174: the reminders "Reminders coming up" numbered for this message, by id, so a number names the same one to the model and the tools. null when no prompt listed them. */
+  remindersShown: string[] | null;
 };
 
 export function emptyEffects(): Effects {
@@ -47,5 +51,7 @@ export function jobScope(rt: Runtime, jobId: string, messageId: string, person: 
     effects: emptyEffects(),
     toolCalls: [],
     withPhoto: false,
+    about: null,
+    remindersShown: null,
   };
 }

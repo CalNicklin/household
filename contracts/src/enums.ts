@@ -311,6 +311,19 @@ export const RoutineAnswer = { save: "save", discard: "discard" } as const;
 export type RoutineAnswer = ValueOf<typeof RoutineAnswer>;
 export const zRoutineAnswer = z.enum(RoutineAnswer);
 
+/** CAP-10: a reminder's day as the model read it, when it isn't a weekday or a date. */
+export const ReminderDay = { today: "today", tomorrow: "tomorrow" } as const;
+export type ReminderDay = ValueOf<typeof ReminderDay>;
+export const zReminderDay = z.enum(ReminderDay);
+/** CAP-10: a part of the day said with no clock time ("tomorrow morning", "tonight"); rules give each its time. */
+export const PartOfDay = { morning: "morning", midday: "midday", afternoon: "afternoon", evening: "evening", tonight: "tonight" } as const;
+export type PartOfDay = ValueOf<typeof PartOfDay>;
+export const zPartOfDay = z.enum(PartOfDay);
+/** CAP-10: am or pm, when it was said with a clock time. */
+export const Meridiem = { am: "am", pm: "pm" } as const;
+export type Meridiem = ValueOf<typeof Meridiem>;
+export const zMeridiem = z.enum(Meridiem);
+
 export const RoutineTimesPerWeek = { min: 1, max: 7 } as const;
 /** RTN-1: a session's length, in minutes, and the step it is rounded to. */
 export const RoutineMinutes = { min: 15, max: 240, step: 15 } as const;
