@@ -95,6 +95,12 @@ describe("real ports", () => {
       write("new");
       utimesSync(file, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
       expect(await get()).toBe(second);
+      // Half copied, or gone for a moment: the credentials in use keep working.
+      writeFileSync(file, "{");
+      utimesSync(file, new Date(Date.now() + 10_000), new Date(Date.now() + 10_000));
+      expect(await get()).toBe(second);
+      rmSync(file);
+      expect(await get()).toBe(second);
     } finally {
       await google.close();
       rmSync(dir, { recursive: true, force: true });

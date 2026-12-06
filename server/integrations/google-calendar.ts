@@ -301,6 +301,8 @@ export function refreshingTokenProvider(options: { clientId: string; clientSecre
     const response = await doFetch(options.tokenUrl ?? "https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
+      // limit: googleTokenTimeoutMs
+      signal: AbortSignal.timeout(Limits.googleTokenTimeoutMs.value),
       body: new URLSearchParams({ grant_type: "refresh_token", client_id: options.clientId, client_secret: options.clientSecret, refresh_token: options.refreshToken }).toString(),
     });
     await expectOk(response, "Google OAuth token refresh");
