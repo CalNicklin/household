@@ -11,8 +11,11 @@ export const zPersonInput = z.object({ person: z.string() });
 /** `index`: which capture of its message this is (0 = the first), so a retried job finds each item again (HOU-148). */
 export const zBacklogCreateInput = z.object({ text: z.string().min(1), tags: z.array(zBacklogTag), createdVia: zChannel, sourceMessage: z.string(), index: z.number().int().min(0).optional() });
 /** CAP-10: a reminder from the message being handled; `index` as for a capture (HOU-148). */
+/** CAP-10: the most a reminder's words may be, so the list of them in each prompt stays small (OWASP LLM10). */
+export const ReminderText = { maxChars: 200 } as const;
+
 export const zRemindInput = z.object({
-  text: z.string().min(1),
+  text: z.string().min(1).max(ReminderText.maxChars),
   for: z.array(z.string()).min(1),
   date: z.iso.date(),
   time: zLocalTime.nullable(),
@@ -52,7 +55,7 @@ export const zReminderWhenFromWords = z.object({
 export type ReminderWhenFromWords = z.infer<typeof zReminderWhenFromWords>;
 /** CAP-10: the agent's remind input. */
 export const zRemindFromWordsInput = zReminderWhenFromWords.extend({
-  text: z.string().trim().min(1).max(200).describe("The thing to do, in their words without 'remind me to': 'Call the dentist', 'Put the bins out'."),
+  text: z.string().trim().min(1).max(ReminderText.maxChars).describe("The thing to do, in their words without 'remind me to': 'Call the dentist', 'Put the bins out'."),
   for: z
     .array(z.string().trim().min(1).max(40))
     .max(10)

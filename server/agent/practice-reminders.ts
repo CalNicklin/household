@@ -1,4 +1,4 @@
-import { type LocalDate, Meridiem, PartOfDay, ReminderDay, type ReminderChangeFromWords, type ReminderWhenFromWords } from "@household/contracts";
+import { type LocalDate, Meridiem, PartOfDay, type ReminderChangeFromWords, ReminderDay, type ReminderWhenFromWords } from "@household/contracts";
 import { clockWords } from "../rules/remind.ts";
 import { dayIn } from "../rules/when.ts";
 import { addLocalDays } from "../time.ts";

@@ -75,6 +75,22 @@ describe("HOU-174: a reminder is moved or cancelled when a person asks, never du
     expect((await upcoming()).map((r) => r.time)).toEqual(["07:30"]);
   });
 
+  test("[CAP-10][PRV-1] one ask naming an open and a cancelled reminder: the open one moves, two entries for it are one change, and the reply never says nothing changed", async () => {
+    const asked = await h.sayAndWait("move the BoyBoy reminders", { person: "tom" });
+    const tools = houseTools(jobScope(h.rt, "j", asked.messageId, "tom", Channel.app));
+    const listed = await remindersInView(h.rt.system("t").backlog, MON, null);
+    const at = (time: string) => listed.findIndex((r) => r.time === time && r.text.startsWith("Check BoyBoy")) + 1;
+    const [seven, nine] = [at("07:30"), at("09:00")];
+    const result = await tools.change_reminders.execute?.({ changes: [{ reminder: seven, clock: { hour: 7, minute: 20 } }, { reminder: nine, clock: { hour: 8 } }, { reminder: seven, day: "wed" }] }, {});
+    expect(result).toEqual({
+      changed: [{ reminder: seven, changed: true }],
+      say: "Moved: Check BoyBoy's lunchtime nap, now at 07:20 Wednesday 4 November. Already cancelled, so not changed: 09:00 Wednesday 4 November: Check BoyBoy's lunchtime nap.",
+    });
+    expect((await upcoming()).map((r) => [r.date, r.time])).toEqual([[WED, "07:20"]]);
+    await tools.change_reminders.execute?.({ changes: [{ reminder: seven, clock: { hour: 7, minute: 30 } }] }, {});
+    expect((await upcoming()).map((r) => r.time)).toEqual(["07:30"]);
+  });
+
   test("[CAP-10][PRV-1] Change time and Delete on a reminder on Today: a person's tap moves it on the screen, then takes it off", async () => {
     await said("remind me tonight to lock the shed");
     const block = (await reminderBlocks(MON)).find((b) => b.title === "Lock the shed");

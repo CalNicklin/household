@@ -176,12 +176,19 @@ export function houseTools(scope: JobScope) {
     execute: record("change_reminders", async (input: ChangeRemindersInput) => {
       if (fromEmail()) return { changed: [], say: "" };
       const all = await listed();
-      const unknown = input.changes.filter((c) => all[c.reminder - 1] === undefined).map((c) => c.reminder);
-      if (unknown.length > 0 && unknown.length === input.changes.length) return { changed: [], ...notListed(unknown, all) };
+      // Two entries for one reminder are one change: worked out apart, the second would undo the first.
+      const merged: ChangeRemindersInput["changes"] = [];
+      for (const c of input.changes) {
+        const i = merged.findIndex((m) => m.reminder === c.reminder);
+        if (i === -1) merged.push(c);
+        else merged[i] = { ...merged[i], ...c };
+      }
+      const unknown = merged.filter((c) => all[c.reminder - 1] === undefined).map((c) => c.reminder);
+      if (unknown.length > 0 && unknown.length === merged.length) return { changed: [], ...notListed(unknown, all) };
       const says: string[] = [];
       const changed: { reminder: number; changed: boolean }[] = [];
       const gone: Parameters<typeof goneSay>[0][number][] = [];
-      for (const c of input.changes) {
+      for (const c of merged) {
         const r = all[c.reminder - 1];
         if (r === undefined) continue;
         if (isClosed(r)) {
@@ -199,7 +206,7 @@ export function houseTools(scope: JobScope) {
         says.push(result.say);
         changed.push({ reminder: n, changed: result.changed });
       }
-      if (gone.length > 0) says.unshift(goneSay(gone, today()));
+      if (gone.length > 0) says.push(goneSay(gone, today(), says.length > 0));
       const missed = unknown.length === 0 ? {} : { error: notListed(unknown, all).error };
       return { changed, ...missed, say: says.join(" ") };
     }),
@@ -223,13 +230,14 @@ export function houseTools(scope: JobScope) {
         return r === undefined ? [] : [{ n, r }];
       });
       const closed = chosen.map((c) => c.r).filter(isClosed);
-      const says = closed.length === 0 ? [] : [goneSay(closed, today())];
+      const says: string[] = [];
       const cancelled: number[] = [];
       for (const { n, r } of chosen.filter((c) => !isClosed(c.r))) {
         const result = await cancelReminder(scope, r);
         says.push(result.say);
         if (result.cancelled) cancelled.push(n);
       }
+      if (closed.length > 0) says.push(goneSay(closed, today(), says.length > 0));
       const missed = unknown.length === 0 ? {} : { error: notListed(unknown, all).error };
       return { cancelled, ...missed, say: says.join(" ") };
     }),

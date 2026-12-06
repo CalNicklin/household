@@ -1,5 +1,5 @@
-import { type LocalDate, Limits, type Reminder, ReminderStatus } from "@household/contracts";
-import { CLOSED_WORD, type ReminderWhen, reminderDayWords } from "../rules/remind.ts";
+import { Limits, type LocalDate, type Reminder, ReminderStatus } from "@household/contracts";
+import { CLOSED_WORD, reminderDayWords, type ReminderWhen } from "../rules/remind.ts";
 import { addLocalDays, localDate, localTime, longDate } from "../time.ts";
 import type { JobScope } from "./scope.ts";
 
@@ -25,9 +25,14 @@ export const closedSay = (status: ReminderStatus): string => (status === Reminde
 type Closed = Reminder & { status: Exclude<ReminderStatus, "open"> };
 export const isClosed = (r: Reminder): r is Closed => r.status !== ReminderStatus.open;
 
-/** What became of reminders that are no longer open, and that nothing was changed; short enough to be said whole. */
-export function goneSay(rs: readonly Closed[], today: LocalDate): string {
+/**
+ * What became of reminders that are no longer open, short enough to be said whole. Alone, it says that
+ * nothing was changed; `besides` (others in the same ask were worked on) makes it one sentence to follow
+ * theirs, never saying nothing changed when something did.
+ */
+export function goneSay(rs: readonly Closed[], today: LocalDate, besides = false): string {
   const [one] = rs;
+  if (besides) return `Already ${rs.length === 1 && one !== undefined ? `${CLOSED_WORD[one.status]}, so not changed: ${reminderLine(one, today)}` : `off, so not changed: ${rs.map((r) => `${reminderLine(r, today)} (${CLOSED_WORD[r.status]})`).join("; ")}`}.`;
   if (rs.length === 1 && one !== undefined) return `${reminderLine(one, today)}. ${closedSay(one.status)} Nothing was changed.`;
   return `None of those is still on: ${rs.map((r) => `${reminderLine(r, today)} (${CLOSED_WORD[r.status]})`).join("; ")}. Nothing was changed.`;
 }
@@ -38,6 +43,9 @@ type ReminderReader = {
   getReminder(input: { id: string }): Promise<Reminder | null>;
 };
 
+/** Soonest first: by day, then time (no time last), then when it was asked for. */
+const order = (r: Reminder) => `${r.date} ${r.time ?? "99:99"} ${r.createdAt} ${r.id}`;
+
 /**
  * HOU-174: the reminders a change or cancel can name, in the order the prompt numbers them: from today
  * on, open and closed (HOU-177: so the house can say one is already done or cancelled, never offer
@@ -46,7 +54,6 @@ type ReminderReader = {
  */
 export async function remindersInView(backlog: ReminderReader, today: LocalDate, about: string | null): Promise<Reminder[]> {
   const all = [...(await backlog.upcomingReminders({ from: today })), ...(await backlog.upcomingReminders({ from: today, closed: true }))];
-  const order = (r: Reminder) => `${r.date} ${r.time ?? "99:99"} ${r.createdAt} ${r.id}`;
   // limit: remindersListed
   const listed = all.toSorted((a, b) => order(a).localeCompare(order(b))).slice(0, Limits.remindersListed.value);
   if (about?.startsWith("reminder:") !== true || listed.some((r) => `reminder:${r.id}` === about)) return listed;

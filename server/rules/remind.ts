@@ -82,11 +82,13 @@ export function clockTime(said: { hour: number; minute?: number | undefined; mer
   return am > nowTime ? am : hhmm(hour + 12, minute);
 }
 
+const isWeekday = (day: ReminderWhenFromWords["day"]): day is Weekday => day !== undefined && (Object.values(Weekday) as string[]).includes(day);
+
 /** PRO-2: the day a reminder's day means: today, tomorrow, the next such weekday (today included), or the date itself. */
 export function dayOf(day: ReminderWhenFromWords["day"], today: LocalDate): LocalDate {
   if (day === undefined || day === ReminderDay.today) return today;
   if (day === ReminderDay.tomorrow) return addLocalDays(today, 1);
-  if (!(Object.values(Weekday) as string[]).includes(day)) return day;
+  if (!isWeekday(day)) return day;
   for (let n = 0; n < 7; n++) {
     const d = addLocalDays(today, n);
     if (weekdayOf(d) === day) return d;
@@ -111,6 +113,12 @@ export function whenFromWords(w: ReminderWhenFromWords, now: Date, timeZone: str
     return { date: localDate(at, timeZone), time: localTime(at, timeZone) };
   }
   const date = w.day === undefined ? (onDate ?? today) : dayOf(w.day, today);
+  // "Monday at 9" said on Monday afternoon: the time read as on any later day, today if it's still to come, else next week's.
+  if (date === today && isWeekday(w.day) && (w.clock !== undefined || w.partOfDay !== undefined)) {
+    const later = whenFromWords({ ...w, day: undefined }, now, timeZone, addLocalDays(today, 7));
+    if (later === null || later.time === null) return later;
+    return later.time > localTime(now, timeZone) ? { date: today, time: later.time } : later;
+  }
   const evening = w.partOfDay === PartOfDay.evening || w.partOfDay === PartOfDay.tonight || w.partOfDay === PartOfDay.afternoon;
   const morning = w.partOfDay === PartOfDay.morning;
   if (w.clock !== undefined) {
@@ -199,6 +207,19 @@ export const CLOSED_WORD: Readonly<Record<Exclude<ReminderStatus, "open">, strin
 export const reminderDayWords = (date: LocalDate, today: LocalDate) => (date === today ? "today" : date === addLocalDays(today, 1) ? "tomorrow" : longDate(date));
 
 /**
+ * A reminder's words as the list shows them: on one line, with no ";" (the next item), and brackets for
+ * its own parentheses, so words someone else wrote (an email's) can never pass for a new prompt line or
+ * the house's own "(cancelled)" and "(About)" marks.
+ */
+const listText = (text: string) =>
+  text
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/;/g, ",")
+    .replace(/\(/g, "[")
+    .replace(/\)/g, "]")
+    .trim();
+
+/**
  * HOU-174: the reminders a change or cancel can name, numbered as the tools take them, for the prompt:
  * "1. Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap; 2. today (2026-11-02): Lock the shed
  * (cancelled)". A closed one is marked, so the house can say what became of it; the one this message is
@@ -209,7 +230,7 @@ export function remindersListWords(listed: readonly Reminder[], today: LocalDate
     .map((r, i) => {
       const state = r.status === ReminderStatus.open ? "" : ` (${CLOSED_WORD[r.status]})`;
       const mark = about === `reminder:${r.id}` ? " (About)" : "";
-      return `${i + 1}. ${reminderDayWords(r.date, today)} (${r.date})${r.time === null ? "" : ` at ${r.time}`}: ${r.text.replace(/;/g, ",")}${state}${mark}`;
+      return `${i + 1}. ${reminderDayWords(r.date, today)} (${r.date})${r.time === null ? "" : ` at ${r.time}`}: ${listText(r.text)}${state}${mark}`;
     })
     .join("; ");
 }
