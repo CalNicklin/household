@@ -1,13 +1,15 @@
 import { RoutineSessionStatus } from "@household/contracts";
-import { sessionDetail, weeksAhead } from "../planner/sessions.ts";
+import { ownCalendars, sessionDetail, weeksAhead } from "../planner/sessions.ts";
+import { modeOn } from "../rules/day.ts";
+import { sessionClashes } from "../rules/sessions.ts";
 import type { Runtime } from "../runtime.ts";
-import { localDate } from "../time.ts";
+import { addLocalDays, localDate, startOfLocalDay } from "../time.ts";
 
 export type SessionsToCalendars = { written: number; failed: number; noCalendar: number };
 
 /**
  * RTN-4: the next four weeks' placed routine sessions, each put once on its owner's own calendar as an event the
- * house made (CalendarWriter, which can do nothing else). A session already there, or already over, is
+ * house made, unless its day has become a day off or something now sits on top of it (CalendarWriter, which can do nothing else). A session already there, or already over, is
  * left alone. Its owner has no calendar of their own the house reads, or more than one: it stays on Today and Week only. One that can't
  * be written (Google down, or the calendar's sign-in not yet allowing it) is logged, and the next run
  * (the hourly refresh) tries again; it never stops a plan.
@@ -22,19 +24,24 @@ export async function sessionsToCalendars(rt: Runtime): Promise<SessionsToCalend
   const out: SessionsToCalendars = { written: 0, failed: 0, noCalendar: 0 };
   if (due.length === 0) return out;
   const people = await api.household.people();
+  // RTN-3: one whose day has since become slow, sick or away, or that something added to its owner's
+  // calendar since sits on top of, isn't put there (nor shown on Today and Week).
+  const span = { from: startOfLocalDay(weeks[0] ?? "", rt.timeZone).toISOString(), to: startOfLocalDay(addLocalDays(weeks.at(-1) ?? "", 7), rt.timeZone).toISOString() };
+  const events = await api.calendar.between(span);
+  const modes = await api.household.modesBetween(span);
   for (const s of due) {
-    // A person's own calendar: never the shared one, nor anyone else's. With two (a work one, say),
-    // which is theirs for sessions isn't known: they stay in the app, and the log says why.
-    const own = rt.ports.calendar.calendars.filter((c) => c.owner === s.owner);
-    const calendar = own.length === 1 ? own[0] : undefined;
-    if (calendar === undefined) {
+    if (sessionClashes(s, events) || modeOn({ modes, timeZone: rt.timeZone }, localDate(new Date(s.startsAt ?? ""), rt.timeZone), now) !== null) continue;
+    // With two calendars of their own, which is theirs for sessions isn't known: the log says why.
+    const own = ownCalendars(rt, s.owner);
+    const calendarId = own.length === 1 ? own[0] : undefined;
+    if (calendarId === undefined) {
       if (own.length > 1) console.warn(JSON.stringify({ event: "routine-calendar-ambiguous", owner: s.owner, calendars: own.length }));
       out.noCalendar += 1;
       continue;
     }
     try {
-      const { eventId } = await rt.ports.calendarWriter.addSession(calendar.calendarId, { session: s.id, title: s.title, detail: sessionDetail(s, people), startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" });
-      await api.backlog.sessionOnCalendar({ session: s.id, calendarEvent: `${calendar.calendarId}/${eventId}` });
+      const { eventId } = await rt.ports.calendarWriter.addSession(calendarId, { session: s.id, title: s.title, detail: sessionDetail(s, people), startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" });
+      await api.backlog.sessionOnCalendar({ session: s.id, calendarEvent: `${calendarId}/${eventId}` });
       out.written += 1;
     } catch (error) {
       out.failed += 1;

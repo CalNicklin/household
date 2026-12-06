@@ -4,7 +4,7 @@
  * day, never in their quiet hours, and only on its days and where the routine's conditions hold. Which allowed gaps
  * are used is a rule too: the week's sessions spread over different days.
  */
-import { type LocalDate, type PersonSettings, type Routine, RoutineCondition, Weekday, WeekdayOrder } from "@household/contracts";
+import { type CalendarEvent, type LocalDate, type PersonSettings, type Routine, RoutineCondition, Weekday, WeekdayOrder } from "@household/contracts";
 import { addLocalDays, atLocal, clock, daysBetween, localDate, localHour, shortWeekday, weekdayOf } from "../time.ts";
 import { inQuietHours } from "./budget.ts";
 import { DAY_END_HOUR, DAY_START_HOUR, type HouseFacts, isDaylight, isDryHour, modeOn } from "./day.ts";
@@ -62,8 +62,19 @@ function timeAllowed(facts: HouseFacts, routine: Pick<Routine, "owner" | "minute
   if (points.some((p) => inQuietHours(quiet, p, facts.timeZone))) return false;
   if (conditions.includes(RoutineCondition.daylight) && !points.every((p) => isDaylight(facts, p))) return false;
   if (conditions.includes(RoutineCondition.dry) && !points.every((p) => isDryHour(facts, date, localHour(p, facts.timeZone)))) return false;
-  const mine = facts.events.filter((e) => e.attendees.includes(routine.owner) || e.away.includes(routine.owner));
-  return !mine.some((e) => overlaps({ startsAt: e.start, endsAt: e.end }, start, end)) && !taken.some((t) => overlaps(t, start, end));
+  return !onTopOf(facts.events, routine.owner, start, end) && !taken.some((t) => overlaps(t, start, end));
+}
+
+/** Something in `owner`'s calendar (theirs, or taking them out) between `start` and `end`. */
+const onTopOf = (events: readonly CalendarEvent[], owner: string, start: Date, end: Date) =>
+  events.some((e) => (e.attendees.includes(owner) || e.away.includes(owner)) && overlaps({ startsAt: e.start, endsAt: e.end }, start, end));
+
+/**
+ * RTN-3: a placed session that something in its owner's calendar now sits on top of, added after it
+ * was placed (sessions are placed weeks ahead): it is not shown, nor put on their calendar.
+ */
+export function sessionClashes(s: { owner: string; startsAt: string | null; endsAt: string | null }, events: readonly CalendarEvent[]): boolean {
+  return s.startsAt !== null && s.endsAt !== null && onTopOf(events, s.owner, new Date(s.startsAt), new Date(s.endsAt));
 }
 
 /**

@@ -2,7 +2,7 @@ import { ActorKind, BlockType, ConfirmAnswer, HandlerKind, ModeKind, type PlaceS
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { gatherFacts } from "../planner/gather.ts";
-import { placeWeek } from "../planner/sessions.ts";
+import { placeAhead, placeWeek } from "../planner/sessions.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
 import { agentTools } from "../testing/tools.ts";
 import { atLocal, localDate } from "../time.ts";
@@ -15,7 +15,7 @@ const MON = "2026-11-02";
 const NEXT_MON = "2026-11-09";
 /** The weeks the four weeks from Monday 2 November touch. */
 const WEEKS = [MON, NEXT_MON, "2026-11-16", "2026-11-23"];
-/** The week that comes into the four weeks on Monday 9 November. */
+/** A week not yet in reach when the routines are saved on Monday 2 November (it comes in on Tuesday 3rd). */
 const AWAY_MON = "2026-11-30";
 
 let h: TestHousehold;
@@ -77,7 +77,7 @@ describe("RTN-3: a routine's sessions are placed in its owner's free time for th
     expect(clashes).toEqual([]);
   });
 
-  test("[RTN-3] each Monday morning the four weeks roll on: the timer places the week that comes in; what has no room shows on Today once, that day only", async () => {
+  test("[RTN-3] each morning the four weeks roll on: the timer places a week as it comes into reach; what has no room shows on Today once, that day only", async () => {
     // Tom is away from Monday to Saturday in the week that comes in, so only its Sunday has room.
     routines = await h.rt.system("t").backlog.activeRoutines();
     await tom().household.setMode({ mode: ModeKind.away, startsAt: atLocal(AWAY_MON, 0, 0, TZ).toISOString(), endsAt: atLocal("2026-12-06", 0, 0, TZ).toISOString() });
@@ -166,8 +166,28 @@ describe("RTN-3: a routine's sessions are placed in its owner's free time for th
     await expect(api.backlog.placeSessions({ week, placed: [slot], unplaced: [{ routine: guitar.id, count: 7 }], toldInChat: false })).rejects.toThrow(/times a week/);
     await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, endsAt: atLocal(week, 20, 0, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/as long as its routine/);
     await expect(api.backlog.placeSessions({ week, placed: [{ ...slot, startsAt: atLocal("2026-12-28", 0, 0, TZ).toISOString(), endsAt: atLocal("2026-12-28", 0, 30, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/inside its week/);
+    // Only the weeks the next four weeks touch: not a week gone, nor one past them.
+    await expect(api.backlog.placeSessions({ week: "2026-12-07", placed: [{ ...slot, startsAt: atLocal("2026-12-07", 18, 0, TZ).toISOString(), endsAt: atLocal("2026-12-07", 18, 30, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/next four weeks/);
+    await expect(api.backlog.placeSessions({ week: "2027-01-11", placed: [{ ...slot, startsAt: atLocal("2027-01-11", 18, 0, TZ).toISOString(), endsAt: atLocal("2027-01-11", 18, 30, TZ).toISOString() }], unplaced: [], toldInChat: false })).rejects.toThrow(/next four weeks/);
     const forPriya = h.rt.as({ kind: ActorKind.agent, job: "j1", onBehalfOf: "priya", message: "m1" });
     await expect(forPriya.backlog.placeOwnSessions({ week, placed: [slot], unplaced: [], toldInChat: true })).rejects.toThrow(/PRV-1/);
     expect(await sessions(week)).toEqual([]);
+  });
+
+  test("[RTN-3] a later week that can't be placed (a calendar read down) is left for the next morning; the weeks placed stand", async () => {
+    const week = "2026-12-14";
+    h.ports.clock.set(atLocal(week, 5, 0, TZ).toISOString());
+    const bike = routines.find((r) => r.title === "Bike rides");
+    if (bike === undefined) throw new Error("routines missing");
+    const weeks: string[] = [];
+    const placed = await placeAhead(h.rt, [bike], h.ports.clock.now(), false, async (input: PlaceSessionsInput) => {
+      weeks.push(input.week);
+      if (input.week === "2026-12-28") throw new Error("calendar read down");
+      return h.rt.system("t").backlog.placeSessions(input);
+    });
+    expect(weeks).toContain("2026-12-28");
+    expect([...new Set(placed.map((p) => p.week))]).not.toContain("2026-12-28");
+    expect(await sessions("2026-12-28")).toEqual([]);
+    expect((await sessions("2027-01-04")).filter((s) => s.routine === bike.id).length).toBe(3);
   });
 });

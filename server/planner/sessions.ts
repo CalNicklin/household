@@ -2,9 +2,9 @@
  * RTN-3: place a week's routine sessions. The rules give the allowed gaps and choose among them
  * (server/rules/sessions.ts); this gathers the facts they need and writes what they chose.
  */
-import { type Block, BlockType, Limits, type LocalDate, type Person, Placement, type PlaceSessionsInput, type PlaceSessionsOutput, Provenance, type Routine, RoutineCondition, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
+import { type Block, BlockType, type CalendarEvent, Limits, type LocalDate, type Person, Placement, type PlaceSessionsInput, type PlaceSessionsOutput, Provenance, type Routine, RoutineCondition, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
 import { nameOf } from "../rules/day.ts";
-import { daysLeft, missingWords, placeRoutines, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
+import { daysLeft, missingWords, placeRoutines, type Quiet, sessionClashes, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
 import type { Runtime } from "../runtime.ts";
 import { addLocalDays, clock, localDate, longDate, startOfLocalDay } from "../time.ts";
 import { gatherFacts } from "./gather.ts";
@@ -32,8 +32,20 @@ export async function placeAhead(rt: Runtime, routines: readonly Routine[], now:
   const today = localDate(now, rt.timeZone);
   const out: WeekPlacement[] = [];
   for (const week of weeksAhead(today)) {
-    const these = week === weekOf(today) ? routines : routines.filter((r) => !r.conditions.includes(RoutineCondition.dry));
-    if (these.length > 0) out.push(...(await placeWeek(rt, these, week, now, toldInChat, write)));
+    const current = week === weekOf(today);
+    const these = current ? routines : routines.filter((r) => !r.conditions.includes(RoutineCondition.dry));
+    if (these.length === 0) continue;
+    // This week failing fails the placing (nothing is written yet). A later week failing (a calendar read
+    // down) is left for the next morning, which places it with what had no room said on Today, and what
+    // was placed stands, so the reply says only what was written.
+    if (current) out.push(...(await placeWeek(rt, these, week, now, toldInChat, write)));
+    else {
+      try {
+        out.push(...(await placeWeek(rt, these, week, now, toldInChat, write)));
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "routine-placing-week-failed", week, error: error instanceof Error ? error.message : String(error) }));
+      }
+    }
   }
   return out;
 }
@@ -95,6 +107,12 @@ async function placeOnce(rt: Runtime, routines: readonly Routine[], week: LocalD
   });
 }
 
+/**
+ * RTN-4: `owner`'s own calendars the house reads: never the shared one, nor anyone else's. Sessions go
+ * on it only when there is exactly one; with none, or two (a work one, say), they stay in the app.
+ */
+export const ownCalendars = (rt: Runtime, owner: string): string[] => rt.ports.calendar.calendars.filter((c) => c.owner === owner).map((c) => c.calendarId);
+
 /** "this week", "next week", "the week of 21 December". */
 export function weekWords(week: LocalDate, today: LocalDate): string {
   const now = weekOf(today);
@@ -111,7 +129,7 @@ const andList = (xs: readonly string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${
  * this week, so it isn't on." With several routines, each is named: "Bike on Wednesday at 18:00; …".
  * Later weeks are said in a sentence: they are on Week and the calendar, and any week short of room is named.
  */
-export function placedWords(placements: readonly WeekPlacement[], today: LocalDate, timeZone: string): string {
+export function placedWords(placements: readonly WeekPlacement[], today: LocalDate, timeZone: string, onCalendar = true): string {
   const thisWeek = placements.filter((p) => p.week === weekOf(today));
   const later = placements.filter((p) => p.week > weekOf(today));
   const several = new Set(placements.map((p) => p.routine.id)).size > 1;
@@ -122,9 +140,11 @@ export function placedWords(placements: readonly WeekPlacement[], today: LocalDa
   const missing = short.length === 0 ? [] : [short.length === 1 ? noRoom(short[0], several) : `No room this week for ${andList(short.map((p) => `${p.routine.title}${p.placed.length === 0 ? "" : ` ${missingWords(p.placed.length, p.missing)}`}`))}, so those aren't on.`];
   const titles = (ps: readonly WeekPlacement[]) => [...new Set(ps.map((p) => p.routine.title))];
   const goingOn = titles(later.filter((p) => p.placed.length > 0));
-  const also = thisWeek.length === 0 ? "" : " also";
+  const also = thisWeek.some((p) => p.placed.length > 0) ? " also" : "";
+  // RTN-4: an owner with no calendar of their own the house writes to keeps them on Today and Week only.
+  const where = onCalendar ? "your Week and calendar" : "your Week";
   // With some routines waiting on the weather, the sentence names the ones that are on ahead.
-  const ahead = goingOn.length === 0 ? [] : goingOn.length === titles(placements).length ? [`They're${also} on your Week and calendar for the next four weeks, and keep going after that.`] : [`${andList(goingOn)} ${goingOn.length === 1 ? "is" : "are"}${also} on your Week and calendar for the next four weeks, and keep${goingOn.length === 1 ? "s" : ""} going after that.`];
+  const ahead = goingOn.length === 0 ? [] : goingOn.length === titles(placements).length ? [`They're${also} on ${where} for the next four weeks, and keep going after that.`] : [`${andList(goingOn)} ${goingOn.length === 1 ? "is" : "are"}${also} on ${where} for the next four weeks, and keep${goingOn.length === 1 ? "s" : ""} going after that.`];
   const dry = titles(placements.filter((p) => p.routine.conditions.includes(RoutineCondition.dry)));
   const waits = dry.length === 0 ? [] : [`${andList(dry)} ${dry.length === 1 ? "needs" : "need"} dry weather, so each week of ${dry.length === 1 ? "it" : "them"} is placed that Monday morning, once the forecast reaches it.`];
   const laterShort = [...new Set(later.filter((p) => p.missing > 0).map((p) => p.routine.id))].map((id) => {
@@ -161,10 +181,10 @@ export function sessionDetail(s: RoutineSession, people: readonly Person[]): str
  * only to `person` whose routine it is: on the day the morning's placing found it (a save in the chat
  * said so in its reply instead).
  */
-export function sessionBlocks(sessions: readonly RoutineSession[], day: { date: LocalDate; today: LocalDate; dayOff: boolean }, people: readonly Person[], person: string, timeZone: string): Block[] {
+export function sessionBlocks(sessions: readonly RoutineSession[], day: { date: LocalDate; today: LocalDate; dayOff: boolean; events: readonly CalendarEvent[] }, people: readonly Person[], person: string, timeZone: string): Block[] {
   const { date, today } = day;
   const placed: Block[] = sessions
-    .filter((s) => !day.dayOff && s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date)
+    .filter((s) => !day.dayOff && s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date && !sessionClashes(s, day.events))
     .map((s) => ({
       id: `routine-session:${s.id}`,
       type: BlockType.event,

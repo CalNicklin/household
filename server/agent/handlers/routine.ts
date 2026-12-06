@@ -1,5 +1,5 @@
 import { ConfirmAnswer, HandlerKind, Limits, type Routine, type RoutineChangeFromWords, zRoutineAttrs } from "@household/contracts";
-import { placeAhead, placedWords } from "../../planner/sessions.ts";
+import { ownCalendars, placeAhead, placedWords } from "../../planner/sessions.ts";
 import { changeFromWords, routineFromWords, routineTitles, routineWords, waitingSince } from "../../rules/routine.ts";
 import { localDate } from "../../time.ts";
 import { Effects } from "../effects.ts";
@@ -124,7 +124,8 @@ async function confirm(ctx: Ctx, items: InViewItem[], answer: ConfirmAnswer): Pr
     (placed) => {
       // RTN-4: the sessions go on their owner's own calendar once the reply has gone.
       effects.push(Effects.sessionsToCalendar());
-      return placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`;
+      const onCalendar = saved.every((r) => ownCalendars(scope.rt, r.owner).length === 1);
+      return placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone, onCalendar)}`;
     },
     (error: unknown) => {
       console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));

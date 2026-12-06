@@ -75,7 +75,9 @@ export async function screenView(rt: Runtime, person: string, date: LocalDate, p
   // RTN-3: today also reads the weeks ahead, for what a morning's placing found no room for in them.
   // limit: routineDaysAhead
   const until = date === today ? addLocalDays(today, Limits.routineDaysAhead.value - 1) : date;
-  const sessions = sessionBlocks(await api.backlog.routineSessions(sessionWeeks(date, until)), { date, today, dayOff }, people, person, rt.timeZone);
+  // RTN-3: nor one that something added to its owner's calendar since now sits on top of.
+  const events = await api.calendar.between({ from: startOfLocalDay(date, rt.timeZone).toISOString(), to: startOfLocalDay(addLocalDays(date, 1), rt.timeZone).toISOString() });
+  const sessions = sessionBlocks(await api.backlog.routineSessions(sessionWeeks(date, until)), { date, today, dayOff, events }, people, person, rt.timeZone);
   const pencils = pencilBlocks(await pencilledFrom(rt, today), date, today, people);
   return {
     date,
