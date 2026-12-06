@@ -4,7 +4,7 @@
  */
 import { type Block, BlockType, type LocalDate, type Person, Placement, type PlaceSessionsInput, type PlaceSessionsOutput, Provenance, type Routine, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
 import { nameOf } from "../rules/day.ts";
-import { allowedSessionGaps, chooseSessions, daysLeft, missingWords, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
+import { daysLeft, missingWords, placeRoutines, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
 import type { Runtime } from "../runtime.ts";
 import { clock, localDate } from "../time.ts";
 import { gatherFacts } from "./gather.ts";
@@ -40,15 +40,12 @@ async function placeOnce(rt: Runtime, routines: readonly Routine[], now: Date, t
   const facts = await gatherFacts(rt, today, dates.length);
   const taken = existing.filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null).map((s) => ({ owner: s.owner, startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" }));
   const quiet = new Map<string, Quiet>();
-  const chosen: { routine: Routine; placed: SessionSlot[]; missing: number }[] = [];
-  for (const routine of todo) {
-    const settings = quiet.get(routine.owner) ?? (await api.household.personSettings({ person: routine.owner }));
-    quiet.set(routine.owner, settings);
-    const gaps = allowedSessionGaps(facts, routine, settings, dates, now, taken.filter((t) => t.owner === routine.owner));
-    const choice = chooseSessions(gaps, routine.timesPerWeek, rt.timeZone);
-    taken.push(...choice.chosen.map((c) => ({ owner: routine.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
-    chosen.push({ routine, placed: choice.chosen, missing: choice.missing });
-  }
+  for (const owner of new Set(todo.map((r) => r.owner))) quiet.set(owner, await api.household.personSettings({ person: owner }));
+  const chosen = placeRoutines(facts, todo, (owner) => {
+    const q = quiet.get(owner);
+    if (q === undefined) throw new Error(`RTN-3: no settings for ${owner}`);
+    return q;
+  }, dates, now, taken);
   const written = await write({
     week,
     placed: chosen.flatMap((p) => p.placed.map((x) => ({ routine: p.routine.id, startsAt: x.startsAt, endsAt: x.endsAt }))),

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { placedWords, withSessions } from "../planner/sessions.ts";
 import { atLocal, clock, localDate, localHour, weekdayOf } from "../time.ts";
 import type { HouseFacts } from "./day.ts";
-import { allowedSessionGaps, chooseSessions, daysLeft, type SessionSlot, weekOf } from "./sessions.ts";
+import { allowedSessionGaps, chooseSessions, daysLeft, placeRoutines, type SessionSlot, weekOf } from "./sessions.ts";
 
 const TZ = "Europe/London";
 const MON = "2026-11-02";
@@ -138,6 +138,39 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     expect(new Set(weekdays.map(day))).toEqual(new Set(["mon", "tue", "wed", "thu", "fri"]));
     const weekends = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.weekends] }), QUIET, WEEK, from, []);
     expect(new Set(weekends.map(day))).toEqual(new Set(["sat", "sun"]));
+  });
+
+  test("[RTN-3] Cal's own plan: a week's routines spread over the week, never piled onto one day", () => {
+    const from = at(MON, 5, 30);
+    const plan = [
+      routine({ id: "workout", title: "Workout", timesPerWeek: 3, minutes: 40 }),
+      routine({ id: "mtb", title: "MTB", timesPerWeek: 2, minutes: 90, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] }),
+      routine({ id: "working-in", title: "Working in", timesPerWeek: 7, minutes: 30 }),
+      routine({ id: "walks", title: "Family walks", timesPerWeek: 1 }),
+      routine({ id: "run", title: "Run", timesPerWeek: 1 }),
+      routine({ id: "fingerboard", title: "Fingerboard", timesPerWeek: 1 }),
+    ];
+    const placed = placeRoutines(facts(), plan, () => QUIET, WEEK, from, []);
+    // In the order given, each with all its sessions.
+    expect(placed.map((p) => [p.routine.id, p.placed.length, p.missing])).toEqual([
+      ["workout", 3, 0],
+      ["mtb", 2, 0],
+      ["working-in", 7, 0],
+      ["walks", 1, 0],
+      ["run", 1, 0],
+      ["fingerboard", 1, 0],
+    ]);
+    const perDay = new Map<string, number>();
+    for (const p of placed) for (const g of p.placed) perDay.set(day(g), (perDay.get(day(g)) ?? 0) + 1);
+    // Fifteen sessions over seven days: every day used, none with more than three.
+    expect(perDay.size).toBe(7);
+    expect(Math.max(...perDay.values())).toBeLessThanOrEqual(3);
+    // The three once-a-week routines are on three different days; MTB never on a Tuesday or Thursday.
+    expect(new Set(placed.slice(3).map((p) => day(p.placed[0] ?? { date: MON, startsAt: "", endsAt: "" }))).size).toBe(3);
+    expect(placed[1]?.placed.map(day).some((d) => d === "tue" || d === "thu")).toBe(false);
+    // Never two of one person's sessions at once.
+    const spans = placed.flatMap((p) => p.placed).toSorted((a, b) => a.startsAt.localeCompare(b.startsAt));
+    expect(spans.every((g, i) => i === 0 || (spans[i - 1]?.endsAt ?? "") <= g.startsAt)).toBe(true);
   });
 
   test("[RTN-3][RTN-1] only on the days it may go on: 'I can't do MTB on tue or Thursdays' leaves Tuesday and Thursday free", () => {
