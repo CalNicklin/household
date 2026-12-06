@@ -151,3 +151,27 @@ describe("HOU-151 the agent review workflow", () => {
     expect(review.jobs.review["timeout-minutes"]).toBe(Limits.reviewJobMinutes.value);
   });
 });
+
+/**
+ * FB-3 / GT-27: the real-model evals cost API money, so their workflow is started by hand only, reads
+ * nothing it doesn't need, and only the eval step holds the Anthropic key.
+ */
+describe("the eval workflow", () => {
+  const w = workflows.find((x) => x.file === "eval.yml");
+  const doc = z.looseObject({ permissions: z.record(z.string(), z.string()), jobs: z.object({ eval: zJob.omit({ if: true }) }) }).parse(parse(w?.text ?? ""));
+
+  it("[FB-3] is started by hand only: never by a push, a pull request or a schedule", () => {
+    expect(triggers(w?.workflow.on ?? [])).toEqual(["workflow_dispatch"]);
+  });
+
+  it("[FB-3] can only read the repository, and the Anthropic key is in the eval step alone, with no GitHub token", () => {
+    expect(doc.permissions).toEqual({});
+    expect(doc.jobs.eval.permissions).toEqual({ contents: "read" });
+    const withSecret = doc.jobs.eval.steps.filter((s) => JSON.stringify(s).includes("secrets."));
+    expect(withSecret.map((s) => s.name)).toEqual(["Eval (the model; only this step has the Anthropic key)"]);
+    expect(JSON.stringify(withSecret[0])).not.toMatch(/github\.token|GITHUB_TOKEN|GH_TOKEN/);
+    for (const c of doc.jobs.eval.steps.filter((s) => s.uses?.startsWith("actions/checkout@") === true)) expect(c.with?.["persist-credentials"]).toBe(false);
+    // The inputs reach the shell as variables, never pasted into the script.
+    for (const s of doc.jobs.eval.steps) expect(s.run ?? "").not.toMatch(/\$\{\{/);
+  });
+});

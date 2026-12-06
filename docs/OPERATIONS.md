@@ -981,6 +981,29 @@ the dashboard (the same for `monitor`); from the laptop, `curl -m 5 http://<serv
 To stop serving the sites: remove the files from `/etc/household/sites` and redeploy (step 4); Caddy
 goes back to exactly the house's own config.
 
+## Evals (FB-3, GT-27)
+
+`pnpm eval` sends the cases in `practice/evals/*.json` to a real model, each on a fresh practice household,
+and grades what is saved and placed. It is never part of `pnpm check` and never runs on a push or a PR,
+because every run costs API money. Run it by hand before opening a PR, in either of two ways:
+
+- **Locally:** export `ANTHROPIC_API_KEY` from a file (never type it on the command line), then
+  `pnpm eval [--set dev|held-out] [--case <id>] [--out report.md]`.
+- **On GitHub:** `.github/workflows/eval.yml`, started by hand only. From the Actions tab (eval → Run
+  workflow → pick the branch), or from an agent session:
+  `gh api -X POST repos/CalNicklin/household/actions/workflows/eval.yml/dispatches -f ref=<branch>`
+  (add `-f 'inputs[set]=dev'` or `-f 'inputs[case]=<id>'` to narrow it). Run it on `main` for the
+  baseline and on the PR's branch for the change. The report is the run's summary and its `eval-report`
+  artifact, and the log prints it too. Cloud agent sessions use this way, since a cloud environment
+  can't hold an Anthropic key.
+
+The workflow can only read the repository, and only its eval step holds the key: the
+`EVAL_ANTHROPIC_API_KEY` repository secret if it is set, else `REVIEW_ANTHROPIC_API_KEY`. To keep eval
+spending apart from the review's, give evals their own Anthropic workspace with a monthly spend limit and
+add its key: `gh secret set EVAL_ANTHROPIC_API_KEY --repo CalNicklin/household`. The `EVAL_MODEL`
+repository variable picks the model (default `claude-opus-5-5`). Anyone who can push a branch can run it,
+so the key has the same exposure as the review's (Agent review, Secret exposure below).
+
 ## Agent review (HOU-151)
 
 Every push to a PR from this repository (never a fork's) is reviewed by `.github/workflows/agent-review.yml`
