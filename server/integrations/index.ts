@@ -33,11 +33,24 @@ export function googleTokenFromFile(file: string, clock: Clock): () => Promise<s
   let provider: (() => Promise<string>) | null = null;
   /** When the file was last changed, as read: a newer copy (a re-connect with more scopes, RTN-4) is read again. */
   let readAt = -1;
-  const fromFile = async (): Promise<string> => {
-    const changedAt = (await stat(file)).mtimeMs;
-    if (provider === null || changedAt !== readAt) {
+  /** A newer copy, or null to keep the one in use: one that can't be read yet (half copied, or gone a moment) is tried again next time. */
+  const newer = async (): Promise<z.infer<typeof zGoogleCredentials> | null> => {
+    try {
+      const changedAt = (await stat(file)).mtimeMs;
+      // After a refused token (provider null) the file is always read again, however recently it changed.
+      if (changedAt === readAt && provider !== null) return null;
       const creds = zGoogleCredentials.parse(JSON.parse(await readFile(file, "utf8")));
       readAt = changedAt;
+      return creds;
+    } catch (error) {
+      if (provider === null) throw error;
+      console.warn(JSON.stringify({ event: "google-credentials-unreadable", error: error instanceof Error ? error.message : String(error) }));
+      return null;
+    }
+  };
+  const fromFile = async (): Promise<string> => {
+    const creds = await newer();
+    if (creds !== null) {
       if ("access_token" in creds) {
         const token = creds.access_token;
         provider = async () => token;
@@ -51,6 +64,7 @@ export function googleTokenFromFile(file: string, clock: Clock): () => Promise<s
         });
       }
     }
+    if (provider === null) throw new Error("no Google credentials");
     return provider();
   };
   return async () => {
