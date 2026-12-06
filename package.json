@@ -15,6 +15,7 @@
     "db:generate": "node scripts/drizzle.ts generate",
     "test": "vitest run",
     "e2e": "playwright test",
+    "eval": "node scripts/eval.ts",
     "dev": "node scripts/dev.ts",
     "seed": "node scripts/seed.ts",
     "start": "node server/main.ts",

@@ -42,9 +42,9 @@
     { "text": "we're not away on Saturday after all", "expect": [["set_mode"]], "ahead": true, "note": "a normal day set ahead clears Saturday only" },
     { "text": "Jess is doing Thursday", "expect": [["sitter_booked"]] },
     { "text": "what's on today?", "expect": [["today"]] },
-    { "text": "schedule guitar practice three times a week, about 30 minutes", "expect": [["schedule_routines"]], "note": "RTN-1: Cal's own words; a routine, never a capture or a reminder" },
-    { "text": "I want to get out on my bike twice a week when it's dry", "expect": [["schedule_routines"]], "note": "RTN-1" },
-    { "text": "can you schedule in 20 minutes of stretching every day", "expect": [["schedule_routines"]], "note": "RTN-1" },
+    { "text": "schedule guitar practice three times a week, about 30 minutes", "expect": [["draft_routines"]], "note": "RTN-1: Cal's own words; a routine, never a capture or a reminder" },
+    { "text": "I want to get out on my bike twice a week when it's dry", "expect": [["draft_routines"]], "note": "RTN-1" },
+    { "text": "can you schedule in 20 minutes of stretching every day", "expect": [["draft_routines"]], "note": "RTN-1" },
     { "text": "remind me to practise guitar tonight", "expect": [["remind"]], "note": "RTN-1: a one-off reminder is still a reminder" }
   ]
 }

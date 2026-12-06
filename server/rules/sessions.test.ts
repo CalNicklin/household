@@ -1,9 +1,9 @@
-import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section } from "@household/contracts";
+import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section, Weekday } from "@household/contracts";
 import { describe, expect, test } from "vitest";
 import { placedWords, withSessions } from "../planner/sessions.ts";
 import { atLocal, clock, localDate, localHour, weekdayOf } from "../time.ts";
 import type { HouseFacts } from "./day.ts";
-import { allowedSessionGaps, chooseSessions, daysLeft, type SessionSlot, weekOf } from "./sessions.ts";
+import { allowedSessionGaps, chooseSessions, daysLeft, placeRoutines, type SessionSlot, weekOf } from "./sessions.ts";
 
 const TZ = "Europe/London";
 const MON = "2026-11-02";
@@ -18,6 +18,7 @@ const routine = (over: Partial<Routine> = {}): Routine => ({
   timesPerWeek: 3,
   minutes: 30,
   conditions: [],
+  days: [],
   status: RoutineStatus.active,
   createdVia: Channel.app,
   sourceMessage: "m1",
@@ -139,6 +140,49 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     expect(new Set(weekends.map(day))).toEqual(new Set(["sat", "sun"]));
   });
 
+  test("[RTN-3] Cal's own plan: a week's routines spread over the week, never piled onto one day", () => {
+    const from = at(MON, 5, 30);
+    const plan = [
+      routine({ id: "workout", title: "Workout", timesPerWeek: 3, minutes: 40 }),
+      routine({ id: "mtb", title: "MTB", timesPerWeek: 2, minutes: 90, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] }),
+      routine({ id: "working-in", title: "Working in", timesPerWeek: 7, minutes: 30 }),
+      routine({ id: "walks", title: "Family walks", timesPerWeek: 1 }),
+      routine({ id: "run", title: "Run", timesPerWeek: 1 }),
+      routine({ id: "fingerboard", title: "Fingerboard", timesPerWeek: 1 }),
+    ];
+    const placed = placeRoutines(facts(), plan, () => QUIET, WEEK, from, []);
+    // In the order given, each with all its sessions.
+    expect(placed.map((p) => [p.routine.id, p.placed.length, p.missing])).toEqual([
+      ["workout", 3, 0],
+      ["mtb", 2, 0],
+      ["working-in", 7, 0],
+      ["walks", 1, 0],
+      ["run", 1, 0],
+      ["fingerboard", 1, 0],
+    ]);
+    const perDay = new Map<string, number>();
+    for (const p of placed) for (const g of p.placed) perDay.set(day(g), (perDay.get(day(g)) ?? 0) + 1);
+    // Fifteen sessions over seven days: every day used, none with more than three.
+    expect(perDay.size).toBe(7);
+    expect(Math.max(...perDay.values())).toBeLessThanOrEqual(3);
+    // The three once-a-week routines are on three different days; MTB never on a Tuesday or Thursday.
+    expect(new Set(placed.slice(3).map((p) => day(p.placed[0] ?? { date: MON, startsAt: "", endsAt: "" }))).size).toBe(3);
+    expect(placed[1]?.placed.map(day).some((d) => d === "tue" || d === "thu")).toBe(false);
+    // Never two of one person's sessions at once.
+    const spans = placed.flatMap((p) => p.placed).toSorted((a, b) => a.startsAt.localeCompare(b.startsAt));
+    expect(spans.every((g, i) => i === 0 || (spans[i - 1]?.endsAt ?? "") <= g.startsAt)).toBe(true);
+  });
+
+  test("[RTN-3][RTN-1] only on the days it may go on: 'I can't do MTB on tue or Thursdays' leaves Tuesday and Thursday free", () => {
+    const from = at(MON, 5, 30);
+    const mtb = routine({ title: "MTB", timesPerWeek: 2, minutes: 90, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] });
+    const gaps = allowedSessionGaps(facts(), mtb, QUIET, WEEK, from, []);
+    expect(new Set(gaps.map(day))).toEqual(new Set(["mon", "wed", "fri", "sat", "sun"]));
+    const { chosen } = chooseSessions(gaps, 2, TZ);
+    expect(chosen.map(day).some((d) => d === "tue" || d === "thu")).toBe(false);
+    expect(chosen).toHaveLength(2);
+  });
+
   test("[RTN-3] not before now, and never on top of its owner's sessions already placed", () => {
     const now = at("2026-11-06", 18, 10);
     const taken = [{ startsAt: at("2026-11-07", 10).toISOString(), endsAt: at("2026-11-07", 11).toISOString() }];
@@ -152,7 +196,7 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     ]);
   });
 
-  test("[RTN-3] a session with no room this week isn't placed, and the reply says so once", () => {
+  test("[RTN-3][MOM-9] a session with no room this week isn't placed, and the reply says so once, in one sentence however many routines", () => {
     // Tom is away from Monday to Friday evening: only the weekend is free.
     const away = facts({ events: [event("Conference", at(MON, 0), at("2026-11-06", 23, 59), ["tom"])] });
     const gaps = allowedSessionGaps(away, routine(), QUIET, WEEK, at(MON, 5, 30), []);
@@ -163,7 +207,7 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     expect(placedWords([{ routine: routine(), placed: [], missing: 3 }], MON, TZ)).toBe("No room for it this week, so it isn't on.");
     const guitar = routine({ id: "r2", title: "Guitar" });
     expect(placedWords([{ routine: routine(), placed: chosen, missing }, { routine: guitar, placed: chosen.slice(0, 1), missing: 2 }], "2026-11-06", TZ)).toBe(
-      "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room for Bike ride a third time this week, so it isn't on. No room for Guitar a second and third time this week, so they aren't on.",
+      "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room this week for Bike ride a third time and Guitar a second and third time, so those aren't on.",
     );
   });
 

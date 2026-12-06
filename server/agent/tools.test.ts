@@ -1,4 +1,4 @@
-import { LongTool } from "@household/contracts";
+import { type AnswerRoutinesInput, type ChangeRoutinesInput, type DraftRoutinesInput, LongTool, RoutineAnswer, Weekday } from "@household/contracts";
 import { z } from "zod";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
@@ -105,5 +105,103 @@ describe("CAP-1 through the real tool, captures in parallel", () => {
     const again = [idOf(await retry({ text: "Oil the hinges" }, {})), idOf(await retry({ text: "Sweep the path" }, {}))];
     expect(again.sort()).toEqual([idOf(a), idOf(b)].sort());
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
+  });
+});
+
+/** RTN-1: Priya's tools, from her message `n`. */
+const priyasTools = (n: number) => houseTools(jobScope(h.rt, `job-one-${n}`, `msg-one-${n}`, "priya", "app"));
+
+/** RTN-1: the routine tools as the agent calls them, with the typed input a model chose, from Tom's message `n`. */
+const routineTools = (n: number) => houseTools(jobScope(h.rt, `job-routine-${n}`, `msg-routine-${n}`, "tom", "app"));
+async function draftRoutines(input: DraftRoutinesInput, n: number) {
+  const execute = routineTools(n).draft_routines.execute;
+  if (execute === undefined) throw new Error("draft_routines has no execute");
+  return execute(input, {});
+}
+async function changeRoutines(input: ChangeRoutinesInput, n: number) {
+  const execute = routineTools(n).change_routines.execute;
+  if (execute === undefined) throw new Error("change_routines has no execute");
+  return execute(input, {});
+}
+async function answerRoutines(input: AnswerRoutinesInput, n: number) {
+  const execute = routineTools(n).answer_routines.execute;
+  if (execute === undefined) throw new Error("answer_routines has no execute");
+  return execute(input, {});
+}
+
+describe("RTN-1 through the real tools, with the parts a model reads from Cal's own messages", () => {
+  test("[RTN-1] a photo of a training plan, then 'Workout takes about 40 mins. Mum should be about 1.5hrs 2 x per week. Working in is everyday.' and 'I can’t do MTB on tue or Thursdays'", async () => {
+    // What a model reads from the plan: names only, except Workout's 3 a week. The rest is assumed, and said to be.
+    const drafted = await draftRoutines({ routines: [{ title: "Workout", timesPerWeek: 3 }, { title: "MTB" }, { title: "Working in" }, { title: "Family walks" }, { title: "Run" }, { title: "Fingerboard" }] }, 1);
+    expect(drafted).toMatchObject({
+      drafted: [
+        { routine: 1, title: "Workout", readBack: "3 times a week, 30 min", assumed: ["minutes"] },
+        { routine: 2, title: "MTB", readBack: "once a week, 30 min", assumed: ["timesPerWeek", "minutes"] },
+        { routine: 3, title: "Working in" },
+        { routine: 4, title: "Family walks" },
+        { routine: 5, title: "Run" },
+        { routine: 6, title: "Fingerboard" },
+      ],
+    });
+
+    // Three changes in one message: one call, three entries ("Mum" is MTB, number 2).
+    const three = await changeRoutines({ changes: [{ routine: 1, minutes: 40 }, { routine: 2, timesPerWeek: 2, minutes: 90 }, { routine: 3, timesPerWeek: 7 }] }, 2);
+    expect(three).toMatchObject({
+      changed: [
+        { routine: 1, title: "Workout", readBack: "3 times a week, 40 min" },
+        { routine: 2, title: "MTB", readBack: "twice a week, 1 h 30 min" },
+        { routine: 3, title: "Working in", readBack: "every day, 30 min" },
+      ],
+      say: "Changed: Workout, 3 times a week, 40 min; MTB, twice a week, 1 h 30 min; Working in, every day, 30 min. Shall I save them, or is there anything to change?",
+    });
+
+    // Days off: the other five days, still twice a week.
+    const days = await changeRoutines({ changes: [{ routine: 2, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] }] }, 3);
+    expect(days).toMatchObject({ changed: [{ title: "MTB", readBack: "twice a week, 1 h 30 min, not Tuesdays or Thursdays" }] });
+
+    // A number that isn't waiting: that change alone isn't made; the others are, the model is told which there are, and the person is asked.
+    const wrong = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }, { routine: 6, minutes: 20 }] }, 4);
+    expect(wrong).toEqual({
+      changed: [{ routine: 6, title: "Fingerboard", readBack: "once a week, 20 min", notes: [], unchanged: false }],
+      error: "No routine numbered 9 is waiting, so that change wasn't made. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard. Ask which one they meant.",
+      say: "Changed: Fingerboard, once a week, 20 min. Which one did you mean for the other change? Workout, MTB, Working in, Family walks, Run or Fingerboard.",
+    });
+
+    // Two entries for one routine are one change, worked out together: never 3 a week on 1 day.
+    const twice = await changeRoutines({ changes: [{ routine: 4, days: [Weekday.sat] }, { routine: 4, timesPerWeek: 3 }] }, 6);
+    expect(twice).toMatchObject({ changed: [{ routine: 4, title: "Family walks", readBack: "once a week, 30 min, Saturdays" }] });
+    // A change to what it already is changes nothing, and says so rather than "Changed".
+    const same = await changeRoutines({ changes: [{ routine: 2, timesPerWeek: 2 }] }, 7);
+    expect(same).toMatchObject({ say: "Nothing changed: MTB is still twice a week, 1 h 30 min, not Tuesdays or Thursdays. Shall I save them, or is there anything to change?" });
+    // Several numbers that aren't waiting are said as several.
+    const wrongs = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }, { routine: 10, minutes: 25 }] }, 8);
+    expect(wrongs).toMatchObject({ changed: [], error: "No routines numbered 9 and 10 are waiting, so those changes weren't made. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard. Ask which one they meant." });
+
+    // Yes: saved, and this week's sessions placed: MTB twice, never on a Tuesday or Thursday; the week not piled onto one day.
+    const saved = await answerRoutines({ answer: RoutineAnswer.save }, 9);
+    expect(saved).toMatchObject({ saved: true, answered: 6 });
+    const sessions = (await h.rt.system("t").backlog.routineSessions({ from: "2026-11-02", to: "2026-11-02" })).filter((s) => s.owner === "tom" && s.startsAt !== null);
+    const mtb = sessions.filter((s) => s.title === "MTB").map((s) => new Date(s.startsAt ?? "").getUTCDay());
+    expect(mtb).toHaveLength(2);
+    expect(mtb.some((d) => d === 2 || d === 4)).toBe(false);
+    const perDay = new Map<string, number>();
+    for (const s of sessions) perDay.set((s.startsAt ?? "").slice(0, 10), (perDay.get((s.startsAt ?? "").slice(0, 10)) ?? 0) + 1);
+    expect(Math.max(...perDay.values())).toBeLessThanOrEqual(4);
+  });
+
+  test("[RTN-1] with one routine waiting, a change is to it, whatever number the model gave", async () => {
+    const draft = priyasTools(1).draft_routines.execute;
+    const change = priyasTools(2).change_routines.execute;
+    if (draft === undefined || change === undefined) throw new Error("no execute");
+    await draft({ routines: [{ title: "Yoga" }] }, {});
+    expect(await change({ changes: [{ routine: 3, minutes: 60 }] }, {})).toMatchObject({ changed: [{ routine: 1, title: "Yoga", readBack: "once a week, 1 hour" }] });
+  });
+
+  test("[RTN-1] with one routine waiting, changes naming two different numbers aren't folded into it: the house asks which", async () => {
+    const draft = priyasTools(3).draft_routines.execute;
+    const change = priyasTools(4).change_routines.execute;
+    if (draft === undefined || change === undefined) throw new Error("no execute");
+    await draft({ routines: [{ title: "Pilates" }] }, {});
+    expect(await change({ changes: [{ routine: 1, minutes: 40 }, { routine: 2, minutes: 90 }] }, {})).toMatchObject({ changed: [{ routine: 1, title: "Pilates", readBack: "once a week, 40 min" }], say: "Changed: Pilates, once a week, 40 min. Which one did you mean for the other change? Pilates." });
   });
 });

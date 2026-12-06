@@ -4,7 +4,7 @@
  */
 import { type Block, BlockType, type LocalDate, type Person, Placement, type PlaceSessionsInput, type PlaceSessionsOutput, Provenance, type Routine, type RoutineSession, RoutineSessionStatus, Section } from "@household/contracts";
 import { nameOf } from "../rules/day.ts";
-import { allowedSessionGaps, chooseSessions, daysLeft, missingWords, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
+import { daysLeft, missingWords, placeRoutines, type Quiet, type SessionSlot, sessionWhen, weekOf } from "../rules/sessions.ts";
 import type { Runtime } from "../runtime.ts";
 import { clock, localDate } from "../time.ts";
 import { gatherFacts } from "./gather.ts";
@@ -40,15 +40,12 @@ async function placeOnce(rt: Runtime, routines: readonly Routine[], now: Date, t
   const facts = await gatherFacts(rt, today, dates.length);
   const taken = existing.filter((s) => s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null).map((s) => ({ owner: s.owner, startsAt: s.startsAt ?? "", endsAt: s.endsAt ?? "" }));
   const quiet = new Map<string, Quiet>();
-  const chosen: { routine: Routine; placed: SessionSlot[]; missing: number }[] = [];
-  for (const routine of todo) {
-    const settings = quiet.get(routine.owner) ?? (await api.household.personSettings({ person: routine.owner }));
-    quiet.set(routine.owner, settings);
-    const gaps = allowedSessionGaps(facts, routine, settings, dates, now, taken.filter((t) => t.owner === routine.owner));
-    const choice = chooseSessions(gaps, routine.timesPerWeek, rt.timeZone);
-    taken.push(...choice.chosen.map((c) => ({ owner: routine.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
-    chosen.push({ routine, placed: choice.chosen, missing: choice.missing });
-  }
+  for (const owner of new Set(todo.map((r) => r.owner))) quiet.set(owner, await api.household.personSettings({ person: owner }));
+  const chosen = placeRoutines(facts, todo, (owner) => {
+    const q = quiet.get(owner);
+    if (q === undefined) throw new Error(`RTN-3: no settings for ${owner}`);
+    return q;
+  }, dates, now, taken);
   const written = await write({
     week,
     placed: chosen.flatMap((p) => p.placed.map((x) => ({ routine: p.routine.id, startsAt: x.startsAt, endsAt: x.endsAt }))),
@@ -80,14 +77,17 @@ export function placedWords(placements: readonly WeekPlacement[], today: LocalDa
   const several = placements.length > 1;
   const times = placements.filter((p) => p.placed.length > 0).map((p) => `${several ? `${p.routine.title} ` : ""}${andList(p.placed.map((x) => sessionWhen(x.startsAt, today, timeZone)))}`);
   const placed = times.length === 0 ? [] : [`Placed in your free time: ${times.join("; ")}.`];
-  const missing = placements
-    .filter((p) => p.missing > 0)
-    .map((p) => {
-      const it = several ? p.routine.title : "it";
-      const more = p.placed.length === 0 ? "" : ` ${missingWords(p.placed.length, p.missing)}`;
-      return `No room for ${it}${more} this week, so ${p.missing === 1 || p.placed.length === 0 ? "it isn't" : "they aren't"} on.`;
-    });
+  const short = placements.filter((p) => p.missing > 0);
+  // MOM-9: what had no room is one sentence however many routines it was, so the reply is never cut.
+  const missing = short.length === 0 ? [] : [short.length === 1 ? noRoom(short[0], several) : `No room this week for ${andList(short.map((p) => `${p.routine.title}${p.placed.length === 0 ? "" : ` ${missingWords(p.placed.length, p.missing)}`}`))}, so those aren't on.`];
   return [...placed, ...missing].join(" ");
+}
+
+function noRoom(p: WeekPlacement | undefined, several: boolean): string {
+  if (p === undefined) return "";
+  const it = several ? p.routine.title : "it";
+  const more = p.placed.length === 0 ? "" : ` ${missingWords(p.placed.length, p.missing)}`;
+  return `No room for ${it}${more} this week, so ${p.missing === 1 || p.placed.length === 0 ? "it isn't" : "they aren't"} on.`;
 }
 
 /** RTN-3: the weeks a run of days from `from` to `to` touches, as `routineSessions` reads them. */

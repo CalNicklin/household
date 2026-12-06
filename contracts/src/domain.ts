@@ -244,7 +244,9 @@ export const zRoutineParts = z.object({
   title: z.string().trim().min(1).max(RoutineTitle.maxChars),
   timesPerWeek: z.number().int().min(RoutineTimesPerWeek.min).max(RoutineTimesPerWeek.max),
   minutes: z.number().int().min(RoutineMinutes.min).max(RoutineMinutes.max),
-  conditions: z.array(zRoutineCondition),
+  conditions: z.array(zRoutineCondition).max(zRoutineCondition.options.length),
+  /** The days of the week it may go on ("not Tuesdays or Thursdays"); empty is any day. */
+  days: z.array(zWeekday).max(zWeekday.options.length),
 });
 export type RoutineParts = z.infer<typeof zRoutineParts>;
 

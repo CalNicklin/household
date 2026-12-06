@@ -1,12 +1,21 @@
 import { Limits } from "@household/contracts";
 
-/** MOM-9: never more than three sentences unless the person asked for more. */
+/**
+ * MOM-9: never more than three sentences unless the person asked for more. A reply ending in a question
+ * keeps that question as its last sentence (RTN-1's "Shall I save them…?"), so a cut never drops what
+ * they are asked.
+ */
 export function clampReply(text: string, more: boolean): string {
   const trimmed = text.trim();
   if (more) return trimmed;
-  const sentences = trimmed.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) ?? [trimmed];
+  // A sentence ends at . ! or ? before a space or the end, so "1.5 hours" is never split.
+  const sentences = trimmed.match(/[\s\S]*?[.!?]+(?=\s|$)\s*|[\s\S]+$/g) ?? [trimmed];
   // limit: replyMaxSentences
-  return sentences.slice(0, Limits.replyMaxSentences.value).join("").trim();
+  const max = Limits.replyMaxSentences.value;
+  if (sentences.length <= max) return trimmed;
+  const last = sentences.at(-1) ?? "";
+  const kept = last.trim().endsWith("?") ? [...sentences.slice(0, max - 1), last.trim()] : sentences.slice(0, max);
+  return kept.join("").trim();
 }
 
 export function askedForMore(text: string): boolean {

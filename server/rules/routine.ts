@@ -1,9 +1,10 @@
 /**
- * RTN-1: a routine read from a person's words: what it is, how many times a week, how long, and when
- * it suits. The agent only passes each routine's phrase as they said it (or as it is written in their
- * photo); these rules read the parts, so nothing about how often or how long is the model's guess.
+ * RTN-1: a routine's parts, as code keeps them. The agent reads what someone said or wrote (their words,
+ * or a photo of their plan) into typed parts (contracts `zRoutineFromWords`); these rules fill in what
+ * they didn't say, keep each part within what a session can be, keep days and the weekdays/weekends
+ * conditions in step, and read the parts back in words. Nothing here guesses at language.
  */
-import { type LocalDate, RoutineCondition, RoutineConditionLabel, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek, RoutineTitle } from "@household/contracts";
+import { type LocalDate, type RoutineChangeFromWords, RoutineCondition, RoutineConditionLabel, type RoutineFromWords, RoutineMinutes, type RoutineParts, RoutineTimesPerWeek, Weekday, WeekdayLabel, WeekdayOrder } from "@household/contracts";
 import { addLocalDays, startOfLocalDay } from "../time.ts";
 
 /**
@@ -15,185 +16,168 @@ export function waitingSince(today: LocalDate, timeZone: string): string {
 }
 
 /** What a routine is taken to be when the words don't say: once a week, half an hour, any free time. */
-const ROUTINE_DEFAULTS = { timesPerWeek: 1, minutes: 30 } as const;
+export const ROUTINE_DEFAULTS = { timesPerWeek: 1, minutes: 30 } as const;
 
-const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, thrice: 3, four: 4, five: 5, six: 6, seven: 7 };
-const NUMBER = "(\\d+|a|an|one|once|two|twice|three|thrice|four|five|six|seven)";
-const numberOf = (word: string): number => NUMBER_WORDS[word.toLowerCase()] ?? Number(word);
+export const WEEKDAYS: readonly Weekday[] = [Weekday.mon, Weekday.tue, Weekday.wed, Weekday.thu, Weekday.fri];
+export const WEEKEND_DAYS: readonly Weekday[] = [Weekday.sat, Weekday.sun];
 
-const DAY_NAMES = /\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b/gi;
-
-/** Each rule, with the words it reads, so they can be taken out of the title. */
-type Read = { value: number; words: RegExp };
-
-const FREQUENCY: readonly ((text: string) => Read | null)[] = [
-  (t) => {
-    // "three times a week", "3x a week", "twice per week", "4 times weekly", "once a week"
-    const re = new RegExp(`\\b${NUMBER}\\s*(?:x|×|times?)?\\s*(?:(?:a|per|each|every)\\s+week|weekly|(?:a|per)\\s+wk)\\b`, "i");
-    const m = re.exec(t);
-    return m?.[1] === undefined ? null : { value: numberOf(m[1]), words: re };
-  },
-  (t) => {
-    const re = /\b(?:every\s*day|daily|each\s+day|every\s+single\s+day)\b/i;
-    return re.test(t) ? { value: 7, words: re } : null;
-  },
-  (t) => {
-    const re = /\bevery\s+other\s+day\b/i;
-    return re.test(t) ? { value: 3, words: re } : null;
-  },
-  (t) => {
-    const re = /\bevery\s+week\s*day\b|\bevery\s+weekday\b/i;
-    return re.test(t) ? { value: 5, words: re } : null;
-  },
-  (t) => {
-    // "every Monday and Thursday", "on Tuesdays, Thursdays and Saturdays": one session a named day.
-    const days = new Set([...t.matchAll(DAY_NAMES)].map((m) => (m[1] ?? "").toLowerCase()));
-    return days.size === 0 ? null : { value: days.size, words: /\b(?:every|on|each)?\s*((?:mon|tues|wednes|thurs|fri|satur|sun)days?(?:\s*(?:,|and|&)\s*)?)+/gi };
-  },
-  (t) => {
-    const re = /\b(?:weekly|every\s+week|each\s+week)\b/i;
-    return re.test(t) ? { value: 1, words: re } : null;
-  },
-];
-
-const MINUTES: readonly ((text: string) => Read | null)[] = [
-  (t) => {
-    // "1 hour 30 minutes", "2 hrs and 15 min", "an hour 45"
-    const re = /\b(\d+|an?|one|two|three|four)\s*(?:hours?|hrs?|h)\s*(?:and\s+)?(\d+)\s*(?:minutes?|mins?|m)?\b/i;
-    const m = re.exec(t);
-    if (m?.[1] === undefined || m[2] === undefined) return null;
-    return { value: (Number.isNaN(Number(m[1])) ? numberOf(m[1]) : Number(m[1])) * 60 + Number(m[2]), words: re };
-  },
-  (t) => {
-    const re = /\b(?:an?|one)\s+hour\s+and\s+a\s+half\b|\b(?:1\.5|one and a half)\s*(?:hours?|hrs?)\b/i;
-    return re.test(t) ? { value: 90, words: re } : null;
-  },
-  (t) => {
-    const re = /\bhalf\s+an?\s+hour\b/i;
-    return re.test(t) ? { value: 30, words: re } : null;
-  },
-  (t) => {
-    // "20-30 minutes", "45 mins", "30min": a range is its longer end, so the time set aside is enough.
-    const re = /\b(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(?:minutes?|mins?|m)\b/i;
-    const m = re.exec(t);
-    if (m?.[1] === undefined) return null;
-    return { value: Math.max(Number(m[1]), Number(m[2] ?? 0)), words: re };
-  },
-  (t) => {
-    // "2 hours", "an hour", "1.5 hrs", "1-2 hours"
-    const re = /\b(\d+(?:\.\d+)?|an?|one|two|three|four)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(?:hours?|hrs?|h)\b/i;
-    const m = re.exec(t);
-    if (m?.[1] === undefined) return null;
-    const hours = Math.max(Number.isNaN(Number(m[1])) ? numberOf(m[1]) : Number(m[1]), Number(m[2] ?? 0));
-    return { value: Math.round(hours * 60), words: re };
-  },
-];
-
-const CONDITIONS: Record<RoutineCondition, RegExp> = {
-  [RoutineCondition.daylight]: /\b(?:in\s+(?:the\s+)?daylight|daylight|while\s+it'?s\s+light|before\s+(?:it\s+gets\s+)?dark|in\s+the\s+light)\b/i,
-  [RoutineCondition.dry]: /\b(?:when\s+it'?s\s+dry|if\s+it'?s\s+dry|in\s+dry\s+weather|dry\s+weather|dry\s+days?|not\s+raining|no\s+rain|when\s+it'?s\s+not\s+raining)\b/i,
-  [RoutineCondition.mornings]: /\b(?:in\s+the\s+mornings?|mornings?|before\s+work|early)\b/i,
-  [RoutineCondition.evenings]: /\b(?:in\s+the\s+evenings?|evenings?|after\s+work|at\s+night|nights?)\b/i,
-  [RoutineCondition.weekdays]: /\b(?:on\s+)?(?:week\s*days?|monday\s+to\s+friday|mon-fri)\b/i,
-  [RoutineCondition.weekends]: /\b(?:at\s+(?:the\s+)?weekends?|on\s+(?:the\s+)?weekends?|weekends?)\b/i,
-};
-
-/** Words that rule a condition out rather than ask for it: "not at weekends", "no evenings". */
-const RULED_OUT = "\\b(?:not|no|never|except|without|avoid(?:ing)?)\\s+(?:(?:in|at|on|during)\\s+(?:the\\s+)?)?";
-/** Ruling one of these out is asking for the other. */
-const OPPOSITE: Partial<Record<RoutineCondition, RoutineCondition>> = {
-  [RoutineCondition.weekends]: RoutineCondition.weekdays,
-  [RoutineCondition.weekdays]: RoutineCondition.weekends,
-};
-
-/** Words around the parts that aren't the routine's name. */
-const FILLER =
-  /^(?:(?:please|can you|could you|i want to|i'd like to|i would like to|i need to|i should|help me|schedule(?: in)?|put in|book in|fit in|add|plan|do|go for an?|go for|go|get out on|get out for|for me|my)\s+)+|\b(?:for|about|around|roughly|approx(?:imately)?|at least|each|every|a|per|session|sessions|time|times|only|ideally)\s*$/i;
-
-function tidyTitle(rest: string): string {
-  let t = rest
-    .replace(/\(\s*\)|\[\s*\]/g, " ")
-    // A dash with space beside it separates ("Guitar - 3x a week"); a hyphen in a word doesn't ("Tai-chi").
-    .replace(/\s*[,;:–—]+\s*|\s+-+\s*|\s*-+\s+|^-+|-+$/g, ", ")
-    .replace(/\s+/g, " ")
-    .trim();
-  for (let i = 0; i < 6; i++) {
-    const before = t;
-    t = t
-      .replace(/^[,.\s]+|[,.\s!?]+$/g, "")
-      .replace(FILLER, "")
-      .replace(/\b(?:for|about|around|of|on|in|at|when|if|and|with)\s*$/i, "")
-      .trim();
-    if (t === before) break;
-  }
-  t = t.replace(/(?:,\s*)+/g, ", ").replace(/^,\s*|,\s*$/g, "").trim();
-  // A name, not a paragraph: cut at the last whole word that fits.
-  if (t.length > RoutineTitle.maxChars) t = t.slice(0, RoutineTitle.maxChars + 1).replace(/\s+\S*$/, "").replace(/[,.\s]+$/, "");
-  return t.charAt(0).toUpperCase() + t.slice(1);
+/** The days a routine may go on now: its own days, or those its weekdays or weekends condition allows. */
+export function daysAllowed(conditions: readonly RoutineCondition[], days: readonly Weekday[]): Weekday[] {
+  if (days.length > 0) return [...days];
+  if (conditions.includes(RoutineCondition.weekdays)) return [...WEEKDAYS];
+  if (conditions.includes(RoutineCondition.weekends)) return [...WEEKEND_DAYS];
+  return [...WeekdayOrder];
 }
 
-function first(rules: readonly ((text: string) => Read | null)[], text: string): Read | null {
-  for (const rule of rules) {
-    const read = rule(text);
-    if (read !== null) return read;
-  }
-  return null;
+export const sameList = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => b[i] === x);
+const sameDays = (a: readonly Weekday[], b: readonly Weekday[]) => a.length === b.length && a.every((d) => b.includes(d));
+
+/**
+ * Days and the weekdays/weekends conditions said once: Monday to Friday is "weekdays", Saturday and
+ * Sunday "weekends", every day is any day. Other days are kept as days.
+ */
+export function settleDays(conditions: readonly RoutineCondition[], days: readonly Weekday[]): Pick<RoutineParts, "conditions" | "days"> {
+  const keep = new Set<RoutineCondition>(conditions.filter((c) => c !== RoutineCondition.weekdays && c !== RoutineCondition.weekends));
+  const add = sameDays(days, WEEKDAYS) ? RoutineCondition.weekdays : sameDays(days, WEEKEND_DAYS) ? RoutineCondition.weekends : null;
+  if (add !== null) keep.add(add);
+  const kept = days.length === 7 || add !== null ? [] : WeekdayOrder.filter((d) => days.includes(d));
+  return { conditions: Object.values(RoutineCondition).filter((c) => keep.has(c)), days: kept };
 }
 
-const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
-
+export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 /** A length in minutes as said, within what a session can be (RTN-1). */
 export function sessionMinutes(minutes: number): number {
   return clamp(Math.round(minutes), RoutineMinutes.min, RoutineMinutes.max);
 }
 
+/** What the house assumed for a routine because the words didn't say (shown to the person to fix). */
+export type Assumed = "timesPerWeek" | "minutes";
+
+/** A routine's parts as kept, and what had to give: a part assumed, a length kept within a session's bounds, or fewer sessions than days allow. */
+export type Kept<P> = { parts: P; assumed: Assumed[]; notes: string[] };
 
 /**
- * "guitar practice, three times a week, about 30 minutes" → { title: "Guitar practice", timesPerWeek: 3,
- * minutes: 30, conditions: [] }. Parts the words don't give are the defaults, shown to the person to fix
- * (RTN-1). Null when nothing is left to name the routine.
+ * Conditions that can never both hold on one session. Weekdays with weekends is every day; mornings with
+ * evenings has no single time that is both, so neither is kept and the note says it may go at any time.
  */
-export function readRoutine(phrase: string): RoutineParts | null {
-  let rest = phrase.replace(/\s+/g, " ").trim();
-  const frequency = first(FREQUENCY, rest);
-  if (frequency !== null) rest = rest.replace(frequency.words, " ");
-  const minutes = first(MINUTES, rest);
-  if (minutes !== null) rest = rest.replace(minutes.words, " ");
-  const conditions: RoutineCondition[] = [];
-  for (const condition of Object.values(RoutineCondition)) {
-    // "not at weekends", "no evenings": ruled out, never asked for. Not at weekends is on weekdays.
-    const negated = new RegExp(`${RULED_OUT}(?:${CONDITIONS[condition].source})`, "gi");
-    if (negated.test(rest)) {
-      rest = rest.replace(negated, " ");
-      const opposite = OPPOSITE[condition];
-      if (opposite !== undefined) conditions.push(opposite);
-      continue;
-    }
-    const re = CONDITIONS[condition];
-    if (!re.test(rest)) continue;
-    conditions.push(condition);
-    rest = rest.replace(new RegExp(re.source, "gi"), " ");
+const EXCLUSIVE: readonly (readonly [RoutineCondition, RoutineCondition, string])[] = [
+  [RoutineCondition.weekdays, RoutineCondition.weekends, "so it may go on any day"],
+  [RoutineCondition.mornings, RoutineCondition.evenings, "so it may go at any time of day: say mornings or evenings if one matters"],
+];
+
+/** Days and conditions as they will be kept, and the days they leave it. */
+function daysAndConditions(conditions: readonly RoutineCondition[], days: readonly Weekday[], notes: string[]): Pick<RoutineParts, "conditions" | "days"> {
+  const drop = new Set<RoutineCondition>();
+  for (const [a, b, so] of EXCLUSIVE) {
+    if (!conditions.includes(a) || !conditions.includes(b)) continue;
+    drop.add(a).add(b);
+    notes.push(`${RoutineConditionLabel[a].toLowerCase()} and ${RoutineConditionLabel[b].toLowerCase()} can't both hold, ${so}`);
   }
-  // "every weekday" is five sessions on weekdays.
-  if (frequency?.value === 5 && /\bweek\s*day\b/i.test(phrase) && !conditions.includes(RoutineCondition.weekdays)) conditions.push(RoutineCondition.weekdays);
-  const title = tidyTitle(rest);
-  if (title === "") return null;
+  const known = Object.values(RoutineCondition).filter((c) => conditions.includes(c) && !drop.has(c));
+  const named = WeekdayOrder.filter((d) => days.includes(d));
+  return named.length === 0 ? { conditions: known, days: [] } : settleDays(known, named);
+}
+
+/**
+ * Days kept through a change that names none: a weekdays or weekends condition asked for now narrows
+ * the days it already has to those (none left in them is all of them), so the condition isn't lost.
+ */
+function daysThrough(current: readonly Weekday[], conditions: readonly RoutineCondition[] | undefined): readonly Weekday[] {
+  if (conditions === undefined || current.length === 0) return current;
+  // Both together are every day: the days it has stay.
+  if (conditions.includes(RoutineCondition.weekdays) && conditions.includes(RoutineCondition.weekends)) return current;
+  const within = conditions.includes(RoutineCondition.weekdays) ? WEEKDAYS : conditions.includes(RoutineCondition.weekends) ? WEEKEND_DAYS : null;
+  if (within === null) return current;
+  const left = current.filter((d) => within.includes(d));
+  return left.length === 0 ? within : left;
+}
+
+/** A name as the house lists it: no list punctuation or leading number, which would muddle "1. Workout; 2. MTB". */
+function titleOf(title: string): string {
+  // "2) Fingerboard" or "Run; 3. Yoga" lose their list numbers; "2.5k swim" keeps its 2.5.
+  const plain = title
+    .replace(/[;:]+/g, " ")
+    .replace(/(^|\s)\d+\s*[.)](?=\s|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain === "" ? title.trim() : plain;
+}
+
+/** At most one session a day, so never more than the days it may go on. */
+function fitted(timesPerWeek: number, where: Pick<RoutineParts, "conditions" | "days">, notes: string[]): number {
+  const room = daysAllowed(where.conditions, where.days).length;
+  if (timesPerWeek <= room) return timesPerWeek;
+  notes.push(`${timesPerWeek} a week doesn't fit ${room} day${room === 1 ? "" : "s"} it may go on, at one a day, so it is ${room} a week`);
+  return room;
+}
+
+function lengthOf(minutes: number, notes: string[]): number {
+  const kept = sessionMinutes(minutes);
+  if (kept !== minutes) notes.push(`a session is kept between ${RoutineMinutes.min} minutes and ${RoutineMinutes.max / 60} hours, so ${minutes} minutes is ${kept}`);
+  return kept;
+}
+
+/**
+ * RTN-1: a routine the agent read from someone's words, as the house will keep it. A part they didn't
+ * give is the default (once a week, half an hour, any day) and is listed in `assumed`.
+ */
+export function routineFromWords(r: RoutineFromWords): Kept<RoutineParts> {
+  const notes: string[] = [];
+  const assumed: Assumed[] = [];
+  if (r.timesPerWeek === undefined) assumed.push("timesPerWeek");
+  if (r.minutes === undefined) assumed.push("minutes");
+  const where = daysAndConditions(r.conditions ?? [], r.days ?? [], notes);
+  const often = clamp(r.timesPerWeek ?? ROUTINE_DEFAULTS.timesPerWeek, RoutineTimesPerWeek.min, RoutineTimesPerWeek.max);
   return {
-    title,
-    timesPerWeek: clamp(frequency?.value ?? ROUTINE_DEFAULTS.timesPerWeek, RoutineTimesPerWeek.min, RoutineTimesPerWeek.max),
-    minutes: sessionMinutes(minutes?.value ?? ROUTINE_DEFAULTS.minutes),
-    conditions: Object.values(RoutineCondition).filter((c) => conditions.includes(c)),
+    parts: { title: titleOf(r.title), timesPerWeek: fitted(often, where, notes), minutes: lengthOf(r.minutes ?? ROUTINE_DEFAULTS.minutes, notes), ...where },
+    assumed,
+    notes,
   };
+}
+
+/**
+ * RTN-1: a change the agent read from someone's words, applied to a routine waiting to be saved. Only
+ * the parts given change; `parts` holds those that differ from `current`.
+ */
+export function changeFromWords(current: RoutineParts, change: Omit<RoutineChangeFromWords, "routine">): Kept<Partial<RoutineParts>> {
+  const notes: string[] = [];
+  const where = daysAndConditions(change.conditions ?? current.conditions, change.days ?? daysThrough(current.days, change.conditions), notes);
+  const next: RoutineParts = {
+    title: change.title === undefined ? current.title : titleOf(change.title),
+    timesPerWeek: fitted(change.timesPerWeek ?? current.timesPerWeek, where, notes),
+    minutes: change.minutes === undefined ? current.minutes : lengthOf(change.minutes, notes),
+    ...where,
+  };
+  const parts: Partial<RoutineParts> = {};
+  if (next.title !== current.title) parts.title = next.title;
+  if (next.timesPerWeek !== current.timesPerWeek) parts.timesPerWeek = next.timesPerWeek;
+  if (next.minutes !== current.minutes) parts.minutes = next.minutes;
+  if (!sameList(next.conditions, current.conditions)) parts.conditions = next.conditions;
+  if (!sameList(next.days, current.days)) parts.days = next.days;
+  return { parts, assumed: [], notes };
 }
 
 const andList = (words: readonly string[]) => (words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`);
 
+const orList = (words: readonly string[]) => andList(words).replace(/ and ([^,]*)$/, " or $1");
+
+const plural = (ds: readonly Weekday[]) => ds.map((d) => `${WeekdayLabel[d]}s`);
+
+/** "Tuesdays and Thursdays" (a session each), "Saturdays or Sundays" (a choice), "not Tuesdays or Thursdays" (most days). */
+function daysWords(days: readonly Weekday[], timesPerWeek: number): string | null {
+  if (days.length === 0 || days.length === 7) return null;
+  if (days.length >= 5) return `not ${orList(plural(WeekdayOrder.filter((d) => !days.includes(d))))}`;
+  return timesPerWeek >= days.length ? andList(plural(days)) : orList(plural(days));
+}
+
 /** "3 times a week, 30 min, evenings": a routine's parts in words, as the chat reads them back (RTN-1). */
-export function routineWords(r: Pick<RoutineParts, "timesPerWeek" | "minutes"> & { conditions?: readonly RoutineCondition[] }): string {
+export function routineWords(r: Pick<RoutineParts, "timesPerWeek" | "minutes"> & { conditions?: readonly RoutineCondition[]; days?: readonly Weekday[] }): string {
   const often = r.timesPerWeek === 1 ? "once a week" : r.timesPerWeek === 2 ? "twice a week" : r.timesPerWeek === 7 ? "every day" : `${r.timesPerWeek} times a week`;
   const long = r.minutes % 60 === 0 ? `${r.minutes / 60} hour${r.minutes === 60 ? "" : "s"}` : r.minutes > 60 ? `${Math.floor(r.minutes / 60)} h ${r.minutes % 60} min` : `${r.minutes} min`;
   const when = (r.conditions ?? []).map((c) => RoutineConditionLabel[c].toLowerCase());
-  return when.length === 0 ? `${often}, ${long}` : `${often}, ${long}, ${andList(when)}`;
+  const days = daysWords(r.days ?? [], r.timesPerWeek);
+  const parts = [often, long, ...(when.length === 0 ? [] : [andList(when)]), ...(days === null ? [] : [days])];
+  return parts.join(", ");
 }
 
 /** "Guitar practice, 3 times a week, 30 min; Bike ride, once a week, 2 hours, weekends": several, in one line. */
@@ -201,68 +185,12 @@ export function routinesWords(routines: readonly RoutineParts[]): string {
   return routines.map((r) => `${r.title}, ${routineWords(r)}`).join("; ");
 }
 
+/** "1. Guitar practice: 3 times a week, 30 min; 2. MTB: …": routines waiting to be saved, numbered as change_routines names them. */
+export function waitingRoutinesWords(routines: readonly RoutineParts[]): string {
+  return routines.map((r, i) => `${i + 1}. ${r.title}: ${routineWords(r)}`).join("; ");
+}
+
 /** "Guitar, Bike ride and Stretching". */
 export function routineTitles(routines: readonly Pick<RoutineParts, "title">[]): string {
   return andList(routines.map((r) => r.title));
-}
-
-const NEGATION = /\b(?:not|no|never|drop|remove|take off|without|except|stop|don'?t|doesn'?t|needn'?t|isn'?t|aren'?t)\b[^,.;]*$/i;
-
-/** In a change, the condition's own word is enough ("evenings only", "doesn't need to be dry"). */
-const CHANGE_CONDITIONS: Record<RoutineCondition, RegExp> = {
-  [RoutineCondition.daylight]: /\b(?:daylight|while\s+it'?s\s+light|before\s+(?:it\s+gets\s+)?dark)\b/i,
-  [RoutineCondition.dry]: /\b(?:dry|not\s+raining)\b/i,
-  [RoutineCondition.mornings]: /\b(?:mornings?|before\s+work)\b/i,
-  [RoutineCondition.evenings]: /\b(?:evenings?|nights?|after\s+work)\b/i,
-  [RoutineCondition.weekdays]: /\b(?:week\s*days?|monday\s+to\s+friday)\b/i,
-  [RoutineCondition.weekends]: /\bweekends?\b/i,
-};
-const ANY_TIME = /\b(?:any\s*time|whenever|no conditions?|doesn'?t matter when|any day)\b/i;
-const RENAME = /\b(?:call\s+it|rename\s+it(?:\s+to)?|name\s+it|change\s+the\s+name\s+to)\s+["“']?(.+?)["”']?[.!]*$/i;
-
-/**
- * RTN-1: a change to a routine waiting to be saved, from what its owner said in the chat: "make it four
- * times a week", "45 minutes", "evenings only", "not at weekends", "any time", "call it guitar scales".
- * Only the parts the words name change. Null when the words change nothing the rules can read.
- */
-export function readChange(phrase: string, current: Pick<RoutineParts, "conditions">): Partial<RoutineParts> | null {
-  const rename = RENAME.exec(phrase);
-  if (rename?.[1] !== undefined) {
-    const title = tidyTitle(rename[1]);
-    return title === "" ? null : { title };
-  }
-  const change: Partial<RoutineParts> = {};
-  const frequency = first(FREQUENCY, phrase);
-  if (frequency !== null) change.timesPerWeek = clamp(frequency.value, RoutineTimesPerWeek.min, RoutineTimesPerWeek.max);
-  const minutes = first(MINUTES, phrase);
-  if (minutes !== null) change.minutes = sessionMinutes(minutes.value);
-  const named = new Set<RoutineCondition>();
-  const removed = new Set<RoutineCondition>();
-  for (const condition of Object.values(RoutineCondition)) {
-    for (const m of phrase.matchAll(new RegExp(CHANGE_CONDITIONS[condition].source, "gi"))) {
-      (NEGATION.test(phrase.slice(0, m.index)) ? removed : named).add(condition);
-    }
-  }
-  if (ANY_TIME.test(phrase)) change.conditions = [];
-  else if (named.size > 0 || removed.size > 0) {
-    const kept = /\bonly\b/i.test(phrase) && named.size > 0 ? [] : current.conditions;
-    const next = new Set([...kept, ...named].filter((c) => !removed.has(c)));
-    change.conditions = Object.values(RoutineCondition).filter((c) => next.has(c));
-  }
-  return Object.keys(change).length === 0 ? null : change;
-}
-
-const titleWords = (title: string) => title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
-
-/**
- * RTN-1: which of the routines waiting to be saved someone means: the only one, or the one whose name
- * their words name most. Null when that isn't clear, so the house asks which rather than guessing.
- */
-export function whichRoutine<R extends Pick<RoutineParts, "title">>(words: string, waiting: readonly R[]): R | null {
-  if (waiting.length === 1) return waiting[0] ?? null;
-  const said = new Set(titleWords(words));
-  const scored = waiting.map((r) => ({ r, score: titleWords(r.title).filter((w) => said.has(w)).length }));
-  const best = Math.max(0, ...scored.map((s) => s.score));
-  const top = scored.filter((s) => s.score === best);
-  return best > 0 && top.length === 1 ? (top[0]?.r ?? null) : null;
 }

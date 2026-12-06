@@ -1,7 +1,7 @@
 /**
  * RTN-3: where a routine's sessions may go in a week. Plain rules (PRO-8): a gap is allowed only in its
  * owner's own free time, never on top of something in their calendar, never on a slow, sick or away
- * day, never in their quiet hours, and only where the routine's conditions hold. Which allowed gaps
+ * day, never in their quiet hours, and only on its days and where the routine's conditions hold. Which allowed gaps
  * are used is a rule too: the week's sessions spread over different days.
  */
 import { type LocalDate, type PersonSettings, type Routine, RoutineCondition, Weekday, WeekdayOrder } from "@household/contracts";
@@ -43,8 +43,11 @@ function checkpoints(start: Date, minutes: number): Date[] {
   return [...points, new Date(start.getTime() + minutes * MINUTE - 1)];
 }
 
-function dayAllowed(facts: HouseFacts, conditions: readonly RoutineCondition[], date: LocalDate, from: Date): boolean {
+function dayAllowed(facts: HouseFacts, routine: Pick<Routine, "conditions" | "days">, date: LocalDate, from: Date): boolean {
   if (modeOn(facts, date, from) !== null) return false;
+  const { conditions, days } = routine;
+  // Only on its own days, when it has any ("not Tuesdays or Thursdays").
+  if (days.length > 0 && !days.includes(weekdayOf(date))) return false;
   const weekend = WEEKEND.has(weekdayOf(date));
   if (conditions.includes(RoutineCondition.weekdays) && weekend) return false;
   return !(conditions.includes(RoutineCondition.weekends) && !weekend);
@@ -67,10 +70,10 @@ function timeAllowed(facts: HouseFacts, routine: Pick<Routine, "owner" | "minute
  * RTN-3 (PRO-8): every time on `dates` a session of `routine` may start, not before `from`, between the
  * start and end of the house's day, and not on top of `taken` (its owner's sessions already placed).
  */
-export function allowedSessionGaps(facts: HouseFacts, routine: Pick<Routine, "owner" | "minutes" | "conditions">, quiet: Quiet, dates: readonly LocalDate[], from: Date, taken: readonly Span[]): SessionSlot[] {
+export function allowedSessionGaps(facts: HouseFacts, routine: Pick<Routine, "owner" | "minutes" | "conditions" | "days">, quiet: Quiet, dates: readonly LocalDate[], from: Date, taken: readonly Span[]): SessionSlot[] {
   const gaps: SessionSlot[] = [];
   for (const date of dates) {
-    if (!dayAllowed(facts, routine.conditions, date, from)) continue;
+    if (!dayAllowed(facts, routine, date, from)) continue;
     for (let m = DAY_START_HOUR * 60; m + routine.minutes <= DAY_END_HOUR * 60; m += STEP_MINUTES) {
       const start = atLocal(date, Math.floor(m / 60), m % 60, facts.timeZone);
       if (start < from || !timeAllowed(facts, routine, quiet, date, start, taken)) continue;
@@ -90,13 +93,62 @@ function gapOn(gaps: readonly SessionSlot[], timeZone: string): SessionSlot | un
 
 /**
  * RTN-3: `count` sessions from the allowed gaps, at most one a day, spread over the days that have
- * room (three in a full week go on Tuesday, Thursday and Saturday). `missing` is how many had none.
+ * room (three in a full week go on Tuesday, Thursday and Saturday). `busy` is how many of its owner's
+ * sessions each day has already: a day with fewer is chosen first, so a week's routines spread out
+ * rather than pile onto one day. `missing` is how many had no room.
  */
-export function chooseSessions(gaps: readonly SessionSlot[], count: number, timeZone: string): { chosen: SessionSlot[]; missing: number } {
+export function chooseSessions(gaps: readonly SessionSlot[], count: number, timeZone: string, busy: ReadonlyMap<LocalDate, number> = new Map()): { chosen: SessionSlot[]; missing: number } {
   const days = [...new Set(gaps.map((g) => g.date))].sort();
-  const picked = days.length <= count ? days : Array.from({ length: count }, (_, i) => days[Math.floor(((i + 0.5) * days.length) / count)] ?? "");
+  const picked: LocalDate[] = [];
+  if (days.length <= count) picked.push(...days);
+  else {
+    for (let i = 0; i < count; i++) {
+      // Where the i-th of `count` evenly spread sessions would go; the least busy day nearest it.
+      const target = ((i + 0.5) * days.length) / count - 0.5;
+      const best = days
+        .map((d, at) => ({ d, load: busy.get(d) ?? 0, off: Math.abs(at - target) }))
+        .filter((c) => !picked.includes(c.d))
+        .sort((a, b) => a.load - b.load || a.off - b.off || a.d.localeCompare(b.d))[0];
+      if (best !== undefined) picked.push(best.d);
+    }
+    picked.sort();
+  }
   const chosen = picked.flatMap((d) => gapOn(gaps.filter((g) => g.date === d), timeZone) ?? []);
   return { chosen, missing: count - chosen.length };
+}
+
+export type RoutineToPlace = Pick<Routine, "id" | "owner" | "minutes" | "conditions" | "days" | "timesPerWeek">;
+export type RoutinePlaced<R> = { routine: R; placed: SessionSlot[]; missing: number };
+
+/**
+ * RTN-3: a week's sessions for several routines at once. The hardest to fit go first (more sessions a
+ * week, then fewer days they may go on), each on its owner's least busy days, never on top of one
+ * another or of `taken` (sessions placed already). Returned in the order given.
+ */
+export function placeRoutines<R extends RoutineToPlace>(
+  facts: HouseFacts,
+  routines: readonly R[],
+  quietOf: (owner: string) => Quiet,
+  dates: readonly LocalDate[],
+  from: Date,
+  taken: readonly (Span & { owner: string })[],
+): RoutinePlaced<R>[] {
+  const allowedDays = (r: R) => (r.days.length > 0 ? r.days.length : r.conditions.includes(RoutineCondition.weekdays) ? 5 : r.conditions.includes(RoutineCondition.weekends) ? 2 : 7);
+  const order = routines.map((r, at) => ({ r, at })).sort((a, b) => b.r.timesPerWeek - a.r.timesPerWeek || allowedDays(a.r) - allowedDays(b.r) || a.at - b.at);
+  const all = [...taken];
+  const out = new Map<number, RoutinePlaced<R>>();
+  for (const { r, at } of order) {
+    const mine = all.filter((t) => t.owner === r.owner);
+    const busy = new Map<LocalDate, number>();
+    for (const t of mine) {
+      const d = localDate(new Date(t.startsAt), facts.timeZone);
+      busy.set(d, (busy.get(d) ?? 0) + 1);
+    }
+    const choice = chooseSessions(allowedSessionGaps(facts, r, quietOf(r.owner), dates, from, mine), r.timesPerWeek, facts.timeZone, busy);
+    all.push(...choice.chosen.map((c) => ({ owner: r.owner, startsAt: c.startsAt, endsAt: c.endsAt })));
+    out.set(at, { routine: r, placed: choice.chosen, missing: choice.missing });
+  }
+  return routines.flatMap((_, at) => out.get(at) ?? []);
 }
 
 /** "today at 18:00", "tomorrow at 07:30", "Saturday at 10:00". */

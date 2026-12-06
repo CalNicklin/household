@@ -54,7 +54,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect(await said("bike at weekends")).toBe("Changed: Bike, twice a week, 2 hours, dry weather and weekends. Shall I save them, or is there anything to change?");
     expect(await said("guitar 30 minutes")).toBe("Changed: Play guitar, every day, 30 min. Shall I save them, or is there anything to change?");
     expect(await said("looks good")).toBe(
-      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:00; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 12:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
+      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:30; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 10:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
     );
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
   });
@@ -83,7 +83,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     await expect(priya.backlog.setRoutine({ id: run.id, minutes: 60, sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     await expect(priya.backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     await expect(priya.backlog.discardRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
-    const draft = { routines: [{ title: "x", timesPerWeek: 1, minutes: 30, conditions: [] }], createdVia: Channel.app, sourceMessage: "m" };
+    const draft = { routines: [{ title: "x", timesPerWeek: 1, minutes: 30, conditions: [], days: [] }], createdVia: Channel.app, sourceMessage: "m" };
     await expect(h.rt.system("t").backlog.draftRoutines(draft)).rejects.toThrow(/needs a person/);
     await expect(h.rt.system("t").backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/needs a person/);
     const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "another-message" });
@@ -106,7 +106,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
 
   test("[RTN-1] the message that asked for a routine can't also save, change or drop it: it is read back first", async () => {
     const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "same-turn" });
-    const draft = { routines: [{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [] }], createdVia: Channel.app, sourceMessage: "same-turn" };
+    const draft = { routines: [{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [], days: [] }], createdVia: Channel.app, sourceMessage: "same-turn" };
     const [guitar] = await job.backlog.draftRoutines(draft);
     if (guitar === undefined) throw new Error("no draft");
     await expect(job.backlog.saveRoutines({ ids: [guitar.id], sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
