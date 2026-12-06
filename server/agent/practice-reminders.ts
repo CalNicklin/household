@@ -73,7 +73,7 @@ const NOT_ABOUT = new Set(
 const aboutWords = (text: string) => (text.match(/[a-z][a-z']+/g) ?? []).map((w) => w.replace(/'s$/, "")).filter((w) => w.length >= 3 && !NOT_ABOUT.has(w));
 
 /** HOU-177: whether what they said picks reminders out at all (a day, a time or what it's about), unlike "that one". */
-export function saysWhich(which: string): boolean {
+function saysWhich(which: string): boolean {
   const text = which.toLowerCase();
   return NAMES_A_DAY.test(text) || SAYS_TODAY.test(text) || clockWords(text) !== null || aboutWords(text).length > 0;
 }
@@ -85,7 +85,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
  * "Wednesday's reminder"). Every reminder that fits what they said: one is the one, none or several
  * means asking, never guessing. A day or clock time in what they said narrows it; so do the words.
  */
-export function matchReminders<R extends Pick<ListedReminder, "text" | "date" | "time">>(listed: readonly R[], which: string, today: LocalDate): R[] {
+function matchReminders<R extends Pick<ListedReminder, "text" | "date" | "time">>(listed: readonly R[], which: string, today: LocalDate): R[] {
   const text = which.toLowerCase();
   let found = [...listed];
   if (NAMES_A_DAY.test(text) || SAYS_TODAY.test(text)) {

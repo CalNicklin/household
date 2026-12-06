@@ -38,7 +38,7 @@ export function keep(scope: JobScope, effects: readonly Effect[]): void {
 }
 
 /** The job record's name for a tap (GT-19), read back by the chat history (HOU-179). */
-export const TAP = "tap";
+const TAP = "tap";
 
 /** GT-11: what one tool call returns to the model. */
 export type ToolResult = { done: Done[]; asked?: string; error?: string; say: string; data?: unknown };
