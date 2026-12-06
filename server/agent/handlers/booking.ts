@@ -1,6 +1,6 @@
 import { HandlerKind } from "@household/contracts";
 import { resolveWhen } from "../../rules/when.ts";
-import { longDate } from "../../time.ts";
+import { addLocalDays, longDate } from "../../time.ts";
 import { Effects } from "../effects.ts";
 import { oneLine } from "../in-view.ts";
 import { type Ctx, type Handler, nothingDone, type Outcome, type ScheduleArgs, WhoKind } from "../handler.ts";
@@ -15,9 +15,12 @@ async function schedule(ctx: Ctx, args: ScheduleArgs): Promise<Outcome> {
   if (resolved === null || !resolved.ok) return nothingDone(`Which day is ${who.name} doing?`, { error: "A booking needs its day in when.on." });
   const date = resolved.when.date;
   const booking = await scope.api.household.recordBooking({ contact: who.name, date });
+  // PRO-2: the warning goes everywhere: today's plan, and the booked night's own if it is already saved
+  // (today and tomorrow have saved plans; later days are planned the morning before).
+  const replans = [...new Set([ctx.today, date])].filter((d) => d <= addLocalDays(ctx.today, 1));
   return {
     done: [{ ref: null, kind: HandlerKind.booking, what: `${booking.contact} ${date}` }],
-    effects: [Effects.closeRef(`sitter:${date}`, "done"), Effects.replan(ctx.today)],
+    effects: [Effects.closeRef(`sitter:${date}`, "done"), ...replans.map(Effects.replan)],
     say: `Great, ${booking.contact} is down for ${longDate(date)}.`,
   };
 }

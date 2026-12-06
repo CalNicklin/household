@@ -15,6 +15,12 @@ afterAll(async () => h.close());
 
 const JESS = contacts.find((c) => c.name === "Jess")?.telegram ?? "";
 const toJess = () => h.ports.messenger.sent.filter((m) => m.address === JESS);
+/** The days a booking of Jess on this date replans. */
+async function replans(on: string, message: string): Promise<string[]> {
+  const { call, ref, scope } = await agentTools(h.rt, "priya", { job: `job-${message}`, message });
+  await call("schedule", { kind: HandlerKind.booking, who: [ref((i) => i.kind === HandlerKind.contact && i.line.startsWith("Jess"))], when: { on } });
+  return scope.effects.flatMap((e) => (e.type === "replan" ? [e.date] : []));
+}
 
 describe("GT-23: a sitter is messaged only by a person's tap on the PRO-1 card", () => {
   test("[GT-23][PRO-1] a tap on the card's 'Ask Jess' sends Jess one message, signed by who tapped", async () => {
@@ -33,5 +39,12 @@ describe("GT-23: a sitter is messaged only by a person's tap on the PRO-1 card",
     expect(result.error).toBeUndefined();
     expect((await h.rt.system("t").household.bookings()).some((b) => b.contact === "Jess" && b.date === "2026-11-12")).toBe(true);
     expect(toJess()).toHaveLength(before);
+  });
+
+  test("[PRO-2] booking tomorrow's sitter replans today and tomorrow, so the warning goes from both saved plans; a later night waits for its own morning", async () => {
+    // It is Tuesday 3 November.
+    expect(await replans("2026-11-04", "msg-pro2-tomorrow")).toEqual(["2026-11-03", "2026-11-04"]);
+    expect(await replans("2026-11-03", "msg-pro2-today")).toEqual(["2026-11-03"]);
+    expect(await replans("2026-11-10", "msg-pro2-later")).toEqual(["2026-11-03"]);
   });
 });
