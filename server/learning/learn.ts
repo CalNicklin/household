@@ -8,6 +8,7 @@ import {
   ActorKind,
   BacklogStatus,
   BacklogTag,
+  ContactRole,
   DurationTag,
   type LearnedSentence,
   type LocalDate,
@@ -111,8 +112,8 @@ async function gaps(rt: Runtime): Promise<Gap[]> {
         { label: "Half a day", value: DurationTag.halfDay },
       ],
     });
-  for (const s of await api.household.sitters()) {
-    if (s.knownFreeDays.length > 0) continue;
+  for (const s of await api.household.contacts({ role: ContactRole.sitter })) {
+    if (s.role !== ContactRole.sitter || s.metadata.freeDays.length > 0) continue;
     out.push({ topic: QuestionTopic.sitterDays, subject: s.name, text: `When is ${s.name} usually free to babysit?`, options: SITTER_OPTIONS });
   }
   return out;

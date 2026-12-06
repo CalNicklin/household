@@ -1,4 +1,4 @@
-import { CalendarOwnerKind, PersonRole } from "@household/contracts";
+import { CalendarOwnerKind, ContactRole, PersonRole } from "@household/contracts";
 import { describe, expect, test } from "vitest";
 import type { HouseFacts } from "../../rules/day.ts";
 import { babysitterFor } from "../../rules/nudges.ts";
@@ -80,7 +80,7 @@ describe("[HOME-1] the house reads several calendars as one", () => {
       rules: [],
       nurseryTerms: [],
       nurseryEvents: [],
-      sitters: [{ id: "s1", name: "Jess", knownFreeDays: [] }],
+      sitters: [{ id: "s1", name: "Jess", role: ContactRole.sitter, metadata: { freeDays: [] } }],
       sitterBookings: [],
       arrivals: [],
       modes: [],

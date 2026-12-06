@@ -1,8 +1,8 @@
 /** Router inputs (CODE-5). Outputs are the records in domain.ts and blocks.ts. */
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
-import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zMeridiem, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zPartOfDay, zReminderDay, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
+import { zArrival, zCalendarCopy, zCalendarWatch, zContactRoleMetadata, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zOtherContactMetadata, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zSitterMetadata, zTelegramUserId } from "./domain.ts";
+import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zContactRole, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zMeridiem, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zPartOfDay, zReminderDay, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
 
@@ -206,7 +206,31 @@ export const zStoreModelKeyInput = z.object({ sealed: z.string().min(1), last4: 
 export const zSetModelKeyOutput = z.object({ result: zModelKeyCheck });
 export const zRuleCreateInput = z.object({ spec: zRuleSpec });
 export const zRuleUpdateInput = z.object({ id: z.string(), spec: zRuleSpec });
-export const zSitterBookingInput = z.object({ sitter: z.string(), date: z.iso.date() });
+/** GT-21: contacts, all of them or those with one role. */
+export const zContactsInput = z.object({ role: zContactRole.optional() }).optional();
+/** PRV-8: a contact's address on a channel, found by their name. */
+export const zContactAddressInput = z.object({ name: z.string(), channel: z.string() });
+/** PRO-2: "Hannah's doing Thursday": `contact` is the sitter's name as they said it. */
+export const zBookingInput = z.object({ contact: z.string(), date: z.iso.date() });
+/** GT-22: the most a contact's name may be; a name, not a description. */
+export const ContactName = { maxChars: 60 } as const;
+const zContactName = z.string().trim().min(1).max(ContactName.maxChars).describe("Their name as people in the house call them, e.g. 'Hannah'. Never an adult's name.");
+/**
+ * GT-22: someone a person told us about. A job adds one only from the message it is handling
+ * (`sourceMessage`, PRV-1). It never carries an identity: those come only from the seed or Settings (PRV-8).
+ */
+export const zContactAddInput = z.intersection(z.object({ name: zContactName, sourceMessage: z.string().optional() }), zContactRoleMetadata);
+/**
+ * GT-22: a change to a contact. Left out is unchanged; a new role with no metadata starts that role's
+ * metadata empty. Metadata is checked against the role the contact ends up with.
+ */
+export const zContactChangeInput = z.object({
+  id: z.string(),
+  name: zContactName.optional(),
+  role: zContactRole.optional(),
+  metadata: z.union([zSitterMetadata, zOtherContactMetadata]).optional(),
+  sourceMessage: z.string().optional(),
+});
 export const zNurseryEventInput = zNurseryEvent.omit({ id: true });
 export const zWellbeingIdeaInput = z.object({ text: z.string().min(1) });
 export const zDateRangeInput = z.object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) });

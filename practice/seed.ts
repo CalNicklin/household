@@ -53,9 +53,9 @@ export async function seedPractice(env: Env, now: Date = new Date(data.PRACTICE_
 async function seedPracticeInto(dbs: Dbs, now: Date): Promise<void> {
   await seedPeople(dbs);
   const h = dbs.household;
-  for (const s of data.sitters) {
-    const [row] = await h.insert(H.sitters).values({ name: s.name, knownFreeDays: [...s.knownFreeDays] }).returning();
-    if (row !== undefined) await h.insert(H.sitterIdentities).values({ sitterId: row.id, channel: Channel.telegram, address: s.telegram });
+  for (const c of data.contacts) {
+    const [row] = await h.insert(H.contacts).values({ name: c.name, role: c.role, metadata: { freeDays: [...c.metadata.freeDays] } }).returning();
+    if (row !== undefined) await h.insert(H.contactIdentities).values({ contactId: row.id, channel: Channel.telegram, address: c.telegram });
   }
   await h.insert(H.rules).values(data.rules.map((r) => ({ kind: r.spec.kind, spec: r.spec.kind === "bins" ? { ...r.spec, evenWeeks: [...r.spec.evenWeeks], oddWeeks: [...r.spec.oddWeeks] } : { ...r.spec }, createdBy: r.createdBy, createdAt: now })));
   await h.insert(H.nurseryTerms).values([...data.nurseryTerms]);
