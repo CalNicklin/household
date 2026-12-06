@@ -36,8 +36,8 @@ export async function placeAhead(rt: Runtime, routines: readonly Routine[], now:
     const these = current ? routines : routines.filter((r) => !r.conditions.includes(RoutineCondition.dry));
     if (these.length === 0) continue;
     // This week failing fails the placing (nothing is written yet). A later week failing (a calendar read
-    // down) is left for the next morning, which places it with what had no room said on Today, and what
-    // was placed stands, so the reply says only what was written.
+    // down) is left for the next morning, which places it with what had no room said on Today; what was
+    // placed stands, and the reply's "the next four weeks" is true again from that morning.
     if (current) out.push(...(await placeWeek(rt, these, week, now, toldInChat, write)));
     else {
       try {
