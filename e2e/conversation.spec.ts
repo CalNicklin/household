@@ -114,6 +114,9 @@ for (const size of ["ipad", "phone"] as const) {
     await page.goto("/week");
     const toggle = page.getByRole("button", { name: "Today with the house · 1" });
     await expect(toggle).toBeVisible();
+    // The week really is held back while the composer is measured: without it the test proves nothing.
+    const monday = page.getByRole("region", { name: "Monday 2 November" });
+    await expect(monday).toHaveCount(0);
     // Where it is up and down: its width can change by a hair when the web font arrives.
     const place = async () => {
       const r = await toggle.boundingBox();
@@ -121,7 +124,7 @@ for (const size of ["ipad", "phone"] as const) {
     };
     const before = await place();
     release?.();
-    await expect(page.getByRole("region", { name: "Monday 2 November" })).toBeVisible();
+    await expect(monday).toBeVisible();
     expect(await place()).toEqual(before);
     await toggle.click();
     await expect(conversation(page).getByText("“what should I prioritise today?”")).toBeVisible();
