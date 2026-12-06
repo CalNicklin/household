@@ -11,6 +11,10 @@ import { sessionsToCalendars } from "./session-calendar.ts";
 const TZ = "Europe/London";
 const MON = "2026-11-02";
 const NEXT_MON = "2026-11-09";
+/** The weeks the four weeks from Monday 2 November touch. */
+const WEEKS = [MON, NEXT_MON, "2026-11-16", "2026-11-23"];
+/** The week that comes into the four weeks on Monday 9 November. */
+const NEW_WEEK = "2026-11-30";
 const TOMS = "tom@practice.home";
 
 let h: TestHousehold;
@@ -20,11 +24,12 @@ beforeAll(async () => {
 });
 afterAll(async () => h.close());
 
-const sessions = async (week: string) => (await h.rt.system("t").backlog.routineSessions({ from: week, to: week })).filter((s) => s.status === RoutineSessionStatus.placed);
+const sessions = async (week: string, to = week) => (await h.rt.system("t").backlog.routineSessions({ from: week, to })).filter((s) => s.status === RoutineSessionStatus.placed);
+const byStart = <T extends { startsAt?: string | null; start?: string }>(xs: readonly T[]) => xs.toSorted((a, b) => (a.startsAt ?? a.start ?? "").localeCompare(b.startsAt ?? b.start ?? ""));
 const timer = async (kind: TimerKind, at: Date) => waitForJob((await acceptTimer(h.rt, kind, at)).jobId);
 
 describe("RTN-4: a placed session is put on its owner's own Google calendar, as an event the app made", () => {
-  test("[RTN-4] saying yes puts this week's sessions on the owner's own calendar, each marked as made by the app, and nowhere else", async () => {
+  test("[RTN-4] saying yes puts the next four weeks' sessions on the owner's own calendar, each marked as made by the app, and nowhere else", async () => {
     // Tom asks for the routine (as the model reads it into the schedule tool); a later message of his says yes.
     const asked = await agentTools(h.rt, "tom", { message: "rtn4-ask" });
     await asked.call("schedule", { kind: HandlerKind.routine, what: "Bike rides", when: {}, count: { times: 3, per: "week" }, minutes: 60 });
@@ -34,9 +39,9 @@ describe("RTN-4: a placed session is put on its owner's own Google calendar, as 
     expect(yes.scope.effects).toContainEqual({ type: "sessionsToCalendar" });
     expect(h.ports.calendar.madeByHouse(TOMS)).toEqual([]);
     await sessionsToCalendars(h.rt);
-    const placed = await sessions(MON);
-    expect(placed).toHaveLength(3);
-    const made = h.ports.calendar.madeByHouse(TOMS);
+    const placed = byStart(await sessions(MON, WEEKS.at(-1)));
+    expect(placed).toHaveLength(3 * WEEKS.length);
+    const made = byStart(h.ports.calendar.madeByHouse(TOMS));
     expect(made.map((e) => [e.title, e.start, e.end, e.madeByHouse, e.session])).toEqual(placed.map((s) => ["Bike rides", s.startsAt, s.endsAt, true, s.id]));
     expect(made.every((e) => e.description === "Tom's routine · 60 min")).toBe(true);
     // Each session knows its event, so it is never made twice.
@@ -54,20 +59,20 @@ describe("RTN-4: a placed session is put on its owner's own Google calendar, as 
 
   test("[RTN-4] the hourly refresh makes no second event; one that couldn't be written is put there by the next run", async () => {
     await timer(TimerKind.hourlyRefresh, atLocal(MON, 8, 0, TZ));
-    expect(h.ports.calendar.madeByHouse(TOMS)).toHaveLength(3);
+    expect(h.ports.calendar.madeByHouse(TOMS)).toHaveLength(3 * WEEKS.length);
 
-    // Next Monday's placing: the first write fails (Google down, or the sign-in not yet allowing it).
+    // Next Monday's placing of the week that comes in: the first write fails (Google down, or the sign-in not yet allowing it).
     h.ports.clock.set(atLocal(NEXT_MON, 5, 30, TZ).toISOString());
     const add = vi.spyOn(h.ports.calendarWriter, "addSession").mockRejectedValueOnce(new Error("Google Calendar events.insert failed with HTTP 403"));
     await timer(TimerKind.morningPlan, atLocal(NEXT_MON, 5, 30, TZ));
-    const next = await sessions(NEXT_MON);
+    const next = await sessions(NEW_WEEK);
     expect(next).toHaveLength(3);
     expect(next.filter((s) => s.calendarEvent === null)).toHaveLength(1);
     add.mockRestore();
     h.ports.clock.set(atLocal(NEXT_MON, 6, 0, TZ).toISOString());
     await timer(TimerKind.hourlyRefresh, atLocal(NEXT_MON, 6, 0, TZ));
-    expect((await sessions(NEXT_MON)).filter((s) => s.calendarEvent === null)).toEqual([]);
-    expect(h.ports.calendar.madeByHouse(TOMS)).toHaveLength(6);
+    expect((await sessions(NEW_WEEK)).filter((s) => s.calendarEvent === null)).toEqual([]);
+    expect(h.ports.calendar.madeByHouse(TOMS)).toHaveLength(3 * WEEKS.length + 3);
   });
 
   test("[RTN-4][PRV-1] a session's event is kept once, and only the house's own jobs can record it", async () => {

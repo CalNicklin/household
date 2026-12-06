@@ -1,13 +1,12 @@
 import { RoutineSessionStatus } from "@household/contracts";
-import { sessionDetail } from "../planner/sessions.ts";
-import { weekOf } from "../rules/sessions.ts";
+import { sessionDetail, weeksAhead } from "../planner/sessions.ts";
 import type { Runtime } from "../runtime.ts";
 import { localDate } from "../time.ts";
 
 export type SessionsToCalendars = { written: number; failed: number; noCalendar: number };
 
 /**
- * RTN-4: this week's placed routine sessions, each put once on its owner's own calendar as an event the
+ * RTN-4: the next four weeks' placed routine sessions, each put once on its owner's own calendar as an event the
  * house made (CalendarWriter, which can do nothing else). A session already there, or already over, is
  * left alone. Its owner has no calendar of their own the house reads, or more than one: it stays on Today and Week only. One that can't
  * be written (Google down, or the calendar's sign-in not yet allowing it) is logged, and the next run
@@ -16,8 +15,8 @@ export type SessionsToCalendars = { written: number; failed: number; noCalendar:
 export async function sessionsToCalendars(rt: Runtime): Promise<SessionsToCalendars> {
   const api = rt.system("sessions-to-calendar");
   const now = rt.ports.clock.now();
-  const week = weekOf(localDate(now, rt.timeZone));
-  const due = (await api.backlog.routineSessions({ from: week, to: week })).filter(
+  const weeks = weeksAhead(localDate(now, rt.timeZone));
+  const due = (await api.backlog.routineSessions({ from: weeks[0] ?? "", to: weeks.at(-1) ?? "" })).filter(
     (s) => s.status === RoutineSessionStatus.placed && s.calendarEvent === null && s.startsAt !== null && s.endsAt !== null && new Date(s.endsAt) > now,
   );
   const out: SessionsToCalendars = { written: 0, failed: 0, noCalendar: 0 };

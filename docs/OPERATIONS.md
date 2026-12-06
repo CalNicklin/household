@@ -413,7 +413,7 @@ and each hour's try to add them is logged as `routine-calendar-write-failed`.
 
 **Already connected before routines went on the calendar (RTN-4)?** The old `google.json` can only
 read. Add `calendar.events` to the consent screen's scopes (step 1), then do steps 2 and 3 again. The
-house picks up the new file without a restart, and the next hourly refresh puts this week's sessions
+house picks up the new file without a restart, and the next hourly refresh puts the next four weeks' sessions
 on their owners' calendars.
 
 **3. Copy it to the server** (into your home directory there, then where only the app can read it):

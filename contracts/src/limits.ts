@@ -40,6 +40,7 @@ export const Limits = {
   notNowParkThreshold: { value: 3, reason: "VERIFICATION", note: "CAP-5: \"not now\" three times moves an item to Parked." },
   backlogOffersPerDay: { value: 1, reason: "VERIFICATION", note: "PRO-6: at most one backlog item a day." },
   defaultDailyMessageBudget: { value: 3, reason: "VERIFICATION", note: "PRO-7: three messages a day to start." },
+  routineDaysAhead: { value: 28, reason: "VERIFICATION", note: "RTN-3: routine sessions are placed for the next four weeks, rolling on each morning." },
   defaultQuietStartHour: { value: 21, reason: "VERIFICATION", note: "PRO-7: quiet hours 9pm to 7am to start." },
   defaultQuietEndHour: { value: 7, reason: "VERIFICATION", note: "PRO-7: quiet hours 9pm to 7am to start." },
   messageRetentionDays: { value: 30, reason: "VERIFICATION", note: "PRV-5: messages are kept for 30 days." },

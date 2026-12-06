@@ -63,7 +63,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect(await change("Guitar practice", { count: { times: 4, per: "week" } })).toBe("Changed: Guitar practice, 4 times a week, 30 min. Shall I save it, or is there anything to change?");
     expect(await change("Guitar practice", { attrs: { conditions: [RoutineCondition.evenings] } })).toBe("Changed: Guitar practice, 4 times a week, 30 min, evenings. Shall I save it, or is there anything to change?");
     // RTN-3: saved, this week's sessions are placed at once, and the reply says when.
-    expect(await answer("tom", ConfirmAnswer.save)).toBe("Saved as your routine: Guitar practice. Placed in your free time: today at 18:00, Wednesday at 18:00, Friday at 18:00 and Sunday at 17:00.");
+    expect(await answer("tom", ConfirmAnswer.save)).toBe("Saved as your routine: Guitar practice. Placed in your free time: today at 18:00, Wednesday at 18:00, Friday at 18:00 and Sunday at 17:00. They're also on your Week and calendar for the next four weeks, and keep going after that.");
     expect(await waiting("tom")).toEqual([]);
     expect((await routinesOf("tom")).map((r) => [r.title, r.timesPerWeek, r.minutes, r.conditions, r.status])).toEqual([["Guitar practice", 4, 30, [RoutineCondition.evenings], RoutineStatus.active]]);
   });
@@ -80,9 +80,12 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect(await change("Bike", { attrs: { conditions: [RoutineCondition.dry, RoutineCondition.weekends] } })).toBe("Changed: Bike, twice a week, 2 hours, dry weather and weekends. Shall I save them, or is there anything to change?");
     expect(await change("Play guitar", { minutes: 30 })).toBe("Changed: Play guitar, every day, 30 min. Shall I save them, or is there anything to change?");
     expect(await answer("tom", ConfirmAnswer.save)).toBe(
-      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:30; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 10:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
+      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:30; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 10:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on. Play guitar is also on your Week and calendar for the next four weeks, and keeps going after that. Bike needs dry weather, so each week of it is placed that Monday morning, once the forecast reaches it.",
     );
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
+    // RTN-3: the routine that needs dry weather waits for each week's forecast; the other is on for the four weeks.
+    const later = await h.rt.system("t").backlog.routineSessions({ from: "2026-11-09", to: "2026-11-23" });
+    expect([...new Set(later.map((s) => s.title))].filter((t) => t === "Bike" || t === "Play guitar")).toEqual(["Play guitar"]);
   });
 
   test("[RTN-1][GT-17] 'no' turns them down: nothing is saved, and nothing is left to change", async () => {
@@ -97,7 +100,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
   test("[RTN-1] a new ask replaces one left unanswered: only the latest is waiting, and the earlier one is never saved", async () => {
     await (await turn("priya")).call("schedule", routine("Swimming", { times: 2 }));
     expect((await (await turn("priya")).call("schedule", routine("Pilates", { times: 1 }))).say).toBe("Here's what I understood: Pilates, once a week, 30 min. Shall I save it, or is there anything to change?");
-    expect(await answer("priya", ConfirmAnswer.save)).toBe("Saved as your routine: Pilates. Placed in your free time: Thursday at 18:00.");
+    expect(await answer("priya", ConfirmAnswer.save)).toBe("Saved as your routine: Pilates. Placed in your free time: Thursday at 18:00. They're also on your Week and calendar for the next four weeks, and keep going after that.");
     expect((await routinesOf("priya")).filter((r) => r.status === RoutineStatus.active).map((r) => r.title)).toEqual(["Pilates"]);
   });
 
