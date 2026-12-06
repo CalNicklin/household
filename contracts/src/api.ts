@@ -68,11 +68,12 @@ export const zRoutineFromWords = z.object({
     .describe("How long one session is, in minutes, only if they said: 'about 40 mins' = 40; '1.5hrs' = 90; 'an hour and a half' = 90; a range takes its longer end. Leave out if not said."),
   days: z
     .array(zWeekday)
+    .max(zWeekday.options.length)
     .optional()
     .describe(
       "The days of the week it may go on, only if they named days or ruled some out. 'I can't do it on tue or Thursdays' = every other day: mon, wed, fri, sat, sun. 'Saturday or Sunday' = sat, sun. Leave out for any day; [] means any day.",
     ),
-  conditions: z.array(zRoutineCondition).optional().describe("Only conditions they asked for, from the list: in daylight, dry weather, mornings, evenings, weekdays, weekends. Leave out if none."),
+  conditions: z.array(zRoutineCondition).max(zRoutineCondition.options.length).optional().describe("Only conditions they asked for, from the list: in daylight, dry weather, mornings, evenings, weekdays, weekends. Leave out if none."),
 });
 export type RoutineFromWords = z.infer<typeof zRoutineFromWords>;
 /** RTN-1: the agent's draft_routines input: every routine one message or photo asked for. */
@@ -80,8 +81,9 @@ export type RoutineFromWords = z.infer<typeof zRoutineFromWords>;
 export const zDraftRoutinesInput = z.object({ routines: z.array(zRoutineFromWords).min(1).max(Limits.routinesPerMessage.value) });
 export type DraftRoutinesInput = z.infer<typeof zDraftRoutinesInput>;
 /** RTN-1: one change to a routine waiting to be saved: its number in the waiting list, and only the parts that change, each as it should now be. */
+// limit: routinesPerMessage
 export const zRoutineChangeFromWords = zRoutineFromWords.partial().extend({
-  routine: z.number().int().min(1).describe("The routine's number in 'Routines waiting to save' (1 for the first). Match the name they used, even misheard or misspelt: 'Mum' for 'MTB'."),
+  routine: z.number().int().min(1).max(Limits.routinesPerMessage.value).describe("The routine's number in 'Routines waiting to save' (1 for the first). Match the name they used, even misheard or misspelt: 'Mum' for 'MTB'."),
 });
 export type RoutineChangeFromWords = z.infer<typeof zRoutineChangeFromWords>;
 /** RTN-1: the agent's change_routines input: every change one message made, one entry per routine. */

@@ -64,6 +64,29 @@ describe("RTN-1: a change read from words, applied to a routine waiting to be sa
   });
 });
 
+describe("RTN-1: what someone asks for that can't be kept as said", () => {
+  test("[RTN-1] 'weekends only' on a routine kept off Tuesdays and Thursdays keeps it to the weekend, never dropped", () => {
+    const mtb = routine({ timesPerWeek: 2, minutes: 90, days: [mon, wed, fri, sat, sun] });
+    expect(changeFromWords(mtb, { conditions: [RoutineCondition.weekends] }).parts).toEqual({ conditions: [RoutineCondition.weekends], days: [] });
+    expect(changeFromWords(mtb, { conditions: [RoutineCondition.weekdays] }).parts).toEqual({ days: [mon, wed, fri] });
+    // None of its days are weekend days: it goes on the weekend.
+    expect(changeFromWords(routine({ days: [tue, thu] }), { conditions: [RoutineCondition.weekends] }).parts).toEqual({ conditions: [RoutineCondition.weekends], days: [] });
+  });
+
+  test("[RTN-1] conditions that can never both hold mean either: neither is kept, and a note says so", () => {
+    const kept = routineFromWords({ title: "Walk", conditions: [RoutineCondition.weekdays, RoutineCondition.weekends, RoutineCondition.dry] });
+    expect(kept.parts.conditions).toEqual([RoutineCondition.dry]);
+    expect(kept.notes).toHaveLength(1);
+    expect(routineFromWords({ title: "Stretch", conditions: [RoutineCondition.mornings, RoutineCondition.evenings] }).parts.conditions).toEqual([]);
+  });
+
+  test("[RTN-1] a name keeps no list punctuation or leading number, so the numbered waiting list stays clear", () => {
+    expect(routineFromWords({ title: "Run; 3. Yoga: every day" }).parts.title).toBe("Run 3. Yoga every day");
+    expect(routineFromWords({ title: "2) Fingerboard" }).parts.title).toBe("Fingerboard");
+    expect(changeFromWords(routine(), { title: "MTB: long" }).parts).toEqual({ title: "MTB long" });
+  });
+});
+
 describe("RTN-1: read back in words", () => {
   test("[RTN-1] with its days, and numbered while waiting, as change_routines names them", () => {
     expect(routineWords(routine({ timesPerWeek: 2, minutes: 90, days: [mon, wed, fri, sat, sun] }))).toBe("twice a week, 1 h 30 min, not Tuesdays or Thursdays");

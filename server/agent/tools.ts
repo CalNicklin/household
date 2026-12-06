@@ -14,6 +14,7 @@ import {
   ModeLabel,
   type Routine,
   RoutineAnswer,
+  type RoutineChangeFromWords,
   Urgency,
   zActionKind,
   zAnswerRoutinesInput,
@@ -412,27 +413,41 @@ export function houseTools(scope: JobScope) {
       if (scope.withPhoto) return { changed: [], say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { changed: [], say: NOTHING_WAITING };
-      // Each change to a routine that is waiting is made; one naming no waiting routine is left, and said.
-      const unknown = input.changes.filter((c) => waiting[c.routine - 1] === undefined);
-      const changed: { routine: number; title: string; readBack: string; notes: string[] }[] = [];
-      const said: string[] = [];
+      // Entries for the same routine are one change, the later part winning; with one routine waiting, every change is to it.
+      const byRoutine = new Map<number, RoutineChangeFromWords>();
       for (const c of input.changes) {
-        const current = waiting[c.routine - 1];
+        const n = waiting.length === 1 ? 1 : c.routine;
+        byRoutine.set(n, { ...byRoutine.get(n), ...c, routine: n });
+      }
+      // Each change to a routine that is waiting is made; one naming no waiting routine is left, and said.
+      const unknown = [...byRoutine.keys()].filter((n) => waiting[n - 1] === undefined);
+      const changed: { routine: number; title: string; readBack: string; notes: string[]; unchanged: boolean }[] = [];
+      for (const [n, c] of byRoutine) {
+        const current = waiting[n - 1];
         if (current === undefined) continue;
         const { routine: _n, ...parts } = c;
         const kept = changeFromWords(current, parts);
-        const updated = Object.keys(kept.parts).length === 0 ? current : await api.backlog.setRoutine({ id: current.id, ...kept.parts, sourceMessage: scope.messageId });
-        changed.push({ routine: c.routine, title: updated.title, readBack: routineWords(updated), notes: kept.notes });
-        said.push(`${updated.title}, ${routineWords(updated)}`);
+        const unchanged = Object.keys(kept.parts).length === 0;
+        const updated = unchanged ? current : await api.backlog.setRoutine({ id: current.id, ...kept.parts, sourceMessage: scope.messageId });
+        changed.push({ routine: n, title: updated.title, readBack: routineWords(updated), notes: kept.notes, unchanged });
       }
       // MOM-9: one sentence for every change, so the question after it is never cut from the reply.
-      const done = `Changed: ${said.join("; ")}.`;
-      if (unknown.length === 0) return { changed, say: `${done} ${saveOrChange(waiting.length)}` };
+      const made = changed.filter((c) => !c.unchanged);
+      const same = changed.filter((c) => c.unchanged);
+      const done = [
+        made.length === 0 ? null : `Changed: ${made.map((c) => `${c.title}, ${c.readBack}`).join("; ")}`,
+        same.length === 0 ? null : `${made.length === 0 ? "Nothing changed" : "nothing else changed"}: ${same.map((c) => `${c.title} is still ${c.readBack}`).join("; ")}`,
+      ]
+        .filter((part) => part !== null)
+        .join("; ");
+      const sentence = done === "" ? "" : `${done}. `;
+      if (unknown.length === 0) return { changed, say: `${sentence}${saveOrChange(waiting.length)}` };
       const which = routineTitles(waiting).replace(/ and ([^,]*)$/, " or $1");
+      const several = unknown.length > 1;
       return {
         changed,
-        error: `No routine numbered ${unknown.map((c) => c.routine).join(", ")} is waiting, so that change wasn't made. Waiting: ${numbered(waiting)}. Ask which one they meant.`,
-        say: said.length === 0 ? `Which one? ${which}.` : `${done} Which one did you mean for the other change? ${which}.`,
+        error: `No routine${several ? "s" : ""} numbered ${unknown.join(", ").replace(/, (\d+)$/, " and $1")} ${several ? "are" : "is"} waiting, so ${several ? "those changes weren't" : "that change wasn't"} made. Waiting: ${numbered(waiting)}. Ask which one they meant.`,
+        say: changed.length === 0 ? `Which one? ${which}.` : `${sentence}Which one did you mean for the other change${several ? "s" : ""}? ${which}.`,
       };
     }),
   });

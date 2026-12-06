@@ -108,6 +108,9 @@ describe("CAP-1 through the real tool, captures in parallel", () => {
   });
 });
 
+/** RTN-1: Priya's tools, from her message `n`. */
+const priyasTools = (n: number) => houseTools(jobScope(h.rt, `job-one-${n}`, `msg-one-${n}`, "priya", "app"));
+
 /** RTN-1: the routine tools as the agent calls them, with the typed input a model chose, from Tom's message `n`. */
 const routineTools = (n: number) => houseTools(jobScope(h.rt, `job-routine-${n}`, `msg-routine-${n}`, "tom", "app"));
 async function draftRoutines(input: DraftRoutinesInput, n: number) {
@@ -159,13 +162,23 @@ describe("RTN-1 through the real tools, with the parts a model reads from Cal's 
     // A number that isn't waiting: that change alone isn't made; the others are, the model is told which there are, and the person is asked.
     const wrong = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }, { routine: 6, minutes: 20 }] }, 4);
     expect(wrong).toEqual({
-      changed: [{ routine: 6, title: "Fingerboard", readBack: "once a week, 20 min", notes: [] }],
+      changed: [{ routine: 6, title: "Fingerboard", readBack: "once a week, 20 min", notes: [], unchanged: false }],
       error: "No routine numbered 9 is waiting, so that change wasn't made. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard. Ask which one they meant.",
       say: "Changed: Fingerboard, once a week, 20 min. Which one did you mean for the other change? Workout, MTB, Working in, Family walks, Run or Fingerboard.",
     });
 
+    // Two entries for one routine are one change, worked out together: never 3 a week on 1 day.
+    const twice = await changeRoutines({ changes: [{ routine: 4, days: [Weekday.sat] }, { routine: 4, timesPerWeek: 3 }] }, 6);
+    expect(twice).toMatchObject({ changed: [{ routine: 4, title: "Family walks", readBack: "once a week, 30 min, Saturdays" }] });
+    // A change to what it already is changes nothing, and says so rather than "Changed".
+    const same = await changeRoutines({ changes: [{ routine: 2, timesPerWeek: 2 }] }, 7);
+    expect(same).toMatchObject({ say: "Nothing changed: MTB is still twice a week, 1 h 30 min, not Tuesdays or Thursdays. Shall I save them, or is there anything to change?" });
+    // Several numbers that aren't waiting are said as several.
+    const wrongs = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }, { routine: 10, minutes: 25 }] }, 8);
+    expect(wrongs).toMatchObject({ changed: [], error: "No routines numbered 9 and 10 are waiting, so those changes weren't made. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard. Ask which one they meant." });
+
     // Yes: saved, and this week's sessions placed: MTB twice, never on a Tuesday or Thursday; the week not piled onto one day.
-    const saved = await answerRoutines({ answer: RoutineAnswer.save }, 5);
+    const saved = await answerRoutines({ answer: RoutineAnswer.save }, 9);
     expect(saved).toMatchObject({ saved: true, answered: 6 });
     const sessions = (await h.rt.system("t").backlog.routineSessions({ from: "2026-11-02", to: "2026-11-02" })).filter((s) => s.owner === "tom" && s.startsAt !== null);
     const mtb = sessions.filter((s) => s.title === "MTB").map((s) => new Date(s.startsAt ?? "").getUTCDay());
@@ -174,5 +187,13 @@ describe("RTN-1 through the real tools, with the parts a model reads from Cal's 
     const perDay = new Map<string, number>();
     for (const s of sessions) perDay.set((s.startsAt ?? "").slice(0, 10), (perDay.get((s.startsAt ?? "").slice(0, 10)) ?? 0) + 1);
     expect(Math.max(...perDay.values())).toBeLessThanOrEqual(4);
+  });
+
+  test("[RTN-1] with one routine waiting, a change is to it, whatever number the model gave", async () => {
+    const draft = priyasTools(1).draft_routines.execute;
+    const change = priyasTools(2).change_routines.execute;
+    if (draft === undefined || change === undefined) throw new Error("no execute");
+    await draft({ routines: [{ title: "Yoga" }] }, {});
+    expect(await change({ changes: [{ routine: 3, minutes: 60 }] }, {})).toMatchObject({ changed: [{ routine: 1, title: "Yoga", readBack: "once a week, 1 hour" }] });
   });
 });

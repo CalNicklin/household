@@ -45,13 +45,10 @@ export function settleDays(conditions: readonly RoutineCondition[], days: readon
 }
 
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
-
 /** A length in minutes as said, within what a session can be (RTN-1). */
 export function sessionMinutes(minutes: number): number {
   return clamp(Math.round(minutes), RoutineMinutes.min, RoutineMinutes.max);
 }
-
-
 
 /** What the house assumed for a routine because the words didn't say (shown to the person to fix). */
 export type Assumed = "timesPerWeek" | "minutes";
@@ -59,11 +56,41 @@ export type Assumed = "timesPerWeek" | "minutes";
 /** A routine's parts as kept, and what had to give: a part assumed, a length kept within a session's bounds, or fewer sessions than days allow. */
 export type Kept<P> = { parts: P; assumed: Assumed[]; notes: string[] };
 
+/** Conditions that can never both hold: asked for together, they mean either, so neither is kept. */
+const EXCLUSIVE: readonly (readonly [RoutineCondition, RoutineCondition])[] = [
+  [RoutineCondition.weekdays, RoutineCondition.weekends],
+  [RoutineCondition.mornings, RoutineCondition.evenings],
+];
+
 /** Days and conditions as they will be kept, and the days they leave it. */
-function daysAndConditions(conditions: readonly RoutineCondition[], days: readonly Weekday[]): Pick<RoutineParts, "conditions" | "days"> {
-  const known = Object.values(RoutineCondition).filter((c) => conditions.includes(c));
+function daysAndConditions(conditions: readonly RoutineCondition[], days: readonly Weekday[], notes: string[]): Pick<RoutineParts, "conditions" | "days"> {
+  const drop = new Set<RoutineCondition>();
+  for (const [a, b] of EXCLUSIVE) {
+    if (!conditions.includes(a) || !conditions.includes(b)) continue;
+    drop.add(a).add(b);
+    notes.push(`${RoutineConditionLabel[a].toLowerCase()} and ${RoutineConditionLabel[b].toLowerCase()} can't both hold, so it may go in either`);
+  }
+  const known = Object.values(RoutineCondition).filter((c) => conditions.includes(c) && !drop.has(c));
   const named = WeekdayOrder.filter((d) => days.includes(d));
   return named.length === 0 ? { conditions: known, days: [] } : settleDays(known, named);
+}
+
+/**
+ * Days kept through a change that names none: a weekdays or weekends condition asked for now narrows
+ * the days it already has to those (none left in them is all of them), so the condition isn't lost.
+ */
+function daysThrough(current: readonly Weekday[], conditions: readonly RoutineCondition[] | undefined): readonly Weekday[] {
+  if (conditions === undefined || current.length === 0) return current;
+  const within = conditions.includes(RoutineCondition.weekdays) ? WEEKDAYS : conditions.includes(RoutineCondition.weekends) ? WEEKEND_DAYS : null;
+  if (within === null) return current;
+  const left = current.filter((d) => within.includes(d));
+  return left.length === 0 ? within : left;
+}
+
+/** A name as the house lists it: no list punctuation or leading number, which would muddle "1. Workout; 2. MTB". */
+function titleOf(title: string): string {
+  const plain = title.replace(/^\s*\d+\s*[.)]\s*/, "").replace(/[;:]+/g, " ").replace(/\s+/g, " ").trim();
+  return plain === "" ? title.trim() : plain;
 }
 
 /** At most one session a day, so never more than the days it may go on. */
@@ -89,10 +116,10 @@ export function routineFromWords(r: RoutineFromWords): Kept<RoutineParts> {
   const assumed: Assumed[] = [];
   if (r.timesPerWeek === undefined) assumed.push("timesPerWeek");
   if (r.minutes === undefined) assumed.push("minutes");
-  const where = daysAndConditions(r.conditions ?? [], r.days ?? []);
+  const where = daysAndConditions(r.conditions ?? [], r.days ?? [], notes);
   const often = clamp(r.timesPerWeek ?? ROUTINE_DEFAULTS.timesPerWeek, RoutineTimesPerWeek.min, RoutineTimesPerWeek.max);
   return {
-    parts: { title: r.title.trim(), timesPerWeek: fitted(often, where, notes), minutes: lengthOf(r.minutes ?? ROUTINE_DEFAULTS.minutes, notes), ...where },
+    parts: { title: titleOf(r.title), timesPerWeek: fitted(often, where, notes), minutes: lengthOf(r.minutes ?? ROUTINE_DEFAULTS.minutes, notes), ...where },
     assumed,
     notes,
   };
@@ -104,9 +131,9 @@ export function routineFromWords(r: RoutineFromWords): Kept<RoutineParts> {
  */
 export function changeFromWords(current: RoutineParts, change: Omit<RoutineChangeFromWords, "routine">): Kept<Partial<RoutineParts>> {
   const notes: string[] = [];
-  const where = daysAndConditions(change.conditions ?? current.conditions, change.days ?? current.days);
+  const where = daysAndConditions(change.conditions ?? current.conditions, change.days ?? daysThrough(current.days, change.conditions), notes);
   const next: RoutineParts = {
-    title: change.title?.trim() ?? current.title,
+    title: change.title === undefined ? current.title : titleOf(change.title),
     timesPerWeek: fitted(change.timesPerWeek ?? current.timesPerWeek, where, notes),
     minutes: change.minutes === undefined ? current.minutes : lengthOf(change.minutes, notes),
     ...where,
