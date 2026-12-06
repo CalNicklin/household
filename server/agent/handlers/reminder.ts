@@ -1,5 +1,6 @@
 import { HandlerKind, type Reminder, type When } from "@household/contracts";
 import { remindersListWords } from "../../rules/remind.ts";
+import { cronWords } from "../../rules/repeat.ts";
 import { resolveWhen, retime, WhenProblem } from "../../rules/when.ts";
 import { addLocalDays, longDate } from "../../time.ts";
 import { Effects } from "../effects.ts";
@@ -14,6 +15,8 @@ import { claim } from "../scope.ts";
  */
 
 const ID = "reminder:";
+/** GT-14: a repeating one says so In view, after what it is about. */
+const repeats = (r: Reminder) => (r.cron === null ? "" : ` [repeats ${cronWords(r.cron)}]`);
 const idOf = (item: InViewItem) => item.id.slice(ID.length);
 
 /** HOU-174: a later entry for the same reminder wins: its day if it gives one, and its time (clock, part of the day, minutes from now or none) whole. */
@@ -52,7 +55,9 @@ async function schedule(ctx: Ctx, args: Parameters<NonNullable<Handler["schedule
   const whom = names.length <= 1 ? (names[0] ?? "you") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
   const day = reminder.date === today ? "today" : reminder.date === addLocalDays(today, 1) ? "tomorrow" : longDate(reminder.date);
   const done = [{ ref: null, kind: HandlerKind.reminder, what: reminder.text }];
-  const data = { id: reminder.id, date: reminder.date, time: reminder.time, assumed: resolved.when.assumed };
+  const data = { id: reminder.id, date: reminder.date, time: reminder.time, cron: reminder.cron, assumed: resolved.when.assumed };
+  // GT-14: a repeating one says how often, and when the first is.
+  if (reminder.cron !== null) return { done, data, effects, say: `I'll remind ${whom} ${cronWords(reminder.cron)}: ${reminder.text}. The first is ${day === "today" || day === "tomorrow" ? day : longDate(reminder.date)}.` };
   if (reminder.time === null) return { done, data, effects, say: `I'll remind ${whom}: ${reminder.text}. ${day === "today" ? "It's on Today for the rest of the day." : `It'll be on the home screen ${day}.`}` };
   return { done, data, effects, say: `I'll remind ${whom} at ${reminder.time} ${day}: ${reminder.text}.` };
 }
@@ -132,7 +137,7 @@ export const reminderHandler: Handler = {
   },
   async inView(ctx) {
     const listed = await remindersInView(ctx.scope.rt.system("job").backlog, ctx.today, ctx.scope.about);
-    return listed.map((r) => ({ id: `${ID}${r.id}`, line: remindersListWords([r], ctx.today, null).replace(/^1\. /, ""), about: ctx.scope.about === `${ID}${r.id}` }));
+    return listed.map((r) => ({ id: `${ID}${r.id}`, line: `${remindersListWords([r], ctx.today, null).replace(/^1\. /, "")}${repeats(r)}`, about: ctx.scope.about === `${ID}${r.id}` }));
   },
   schedule,
   change,

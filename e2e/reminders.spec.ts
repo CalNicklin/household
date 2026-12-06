@@ -127,3 +127,45 @@ test("[CAP-10][PRV-1] a reminder done from Tomorrow leaves Week; 'cancel the 9 o
   await expect(seven().getByText("07:30")).toBeVisible();
   await evidence(page, "HOU-177-already-done");
 });
+
+/**
+ * GT-14: a reminder that repeats. Stored with its cron, it shows and messages on each occurrence under
+ * the same CAP-10 rules as a one-off; Done closes only that occurrence, and cancelling it stops them all.
+ */
+test("[GT-14][CAP-10] 'remind me every Monday at 7 to put the bins out' messages at 07:00 each Monday; Done keeps the next; cancelling stops them all", async ({ page, request }) => {
+  await login(page);
+  await say(page, "remind me every Monday at 7 to put the bins out");
+  await expect(page.getByRole("status")).toContainText("I'll remind you every Monday at 07:00: Put the bins out. The first is Monday 9 November.");
+  await evidence(page, "GT-14-set");
+
+  // The Sunday before, it is under Tomorrow, saying how often it comes.
+  await timer(request, "hourly-refresh", "2026-11-08T18:00:00.000Z");
+  await page.reload();
+  const tomorrow = page.getByRole("region", { name: "Tomorrow" }).filter({ hasText: "Put the bins out" });
+  await expect(tomorrow.getByText("For Priya · every Monday at 07:00")).toBeVisible();
+  await evidence(page, "GT-14-tomorrow");
+
+  // Monday at 07:00: one message, with Done and Later, and it is under Now.
+  await timer(request, "reminders", "2026-11-09T07:00:00.000Z");
+  const bins = async () => (await phone(request, "1001")).filter((m) => m.text === "Reminder: Put the bins out");
+  expect((await bins()).map((m) => m.buttons.map((b) => b.label))).toEqual([["Done", "Later"]]);
+  await page.reload();
+  const now = page.getByRole("region", { name: "Now" }).filter({ hasText: "Put the bins out" });
+  await expect(now.getByRole("button", { name: "Done" })).toBeVisible();
+  await evidence(page, "GT-14-now");
+  await now.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("Put the bins out", { exact: true })).toHaveCount(0);
+
+  // The next Monday it comes again, once.
+  await timer(request, "reminders", "2026-11-16T07:00:00.000Z");
+  expect(await bins()).toHaveLength(2);
+
+  // Cancelled by asking: no Monday after that.
+  await page.reload();
+  await say(page, "cancel the bins reminder");
+  await expect(page.getByRole("status")).toContainText("Cancelled");
+  await expect(page.getByRole("status")).toContainText("Put the bins out");
+  await evidence(page, "GT-14-cancelled");
+  await timer(request, "reminders", "2026-11-23T07:00:00.000Z");
+  expect(await bins()).toHaveLength(2);
+});

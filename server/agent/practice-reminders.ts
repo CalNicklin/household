@@ -68,7 +68,8 @@ export function listedReminders(items: readonly { n: number; line: string; about
   for (const item of items) {
     const m = /^(.+?) \((\d{4}-\d{2}-\d{2})\)(?: at (\d{2}:\d{2}))?: (.*)$/.exec(item.line.trim());
     if (m?.[1] === undefined || m[2] === undefined || m[4] === undefined) continue;
-    let text = m[4];
+    // GT-14: "… [repeats every Monday at 07:00]" says how often, not what it is about.
+    let text = m[4].replace(/ \[repeats [^\]]*\]$/, "");
     const closed = / \((?:done|on the Backlog|cancelled)\)$/.exec(text);
     if (closed !== null) text = text.slice(0, closed.index);
     out.push({ n: item.n, dayWords: m[1], date: m[2], time: m[3] ?? null, text, closed: closed !== null, about: item.about });

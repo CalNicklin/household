@@ -1,4 +1,4 @@
-import { type LocalDate, type Reminder, type ReminderOccurrence, zReminderOccurrence } from "@household/contracts";
+import { type LocalDate, type Reminder, type ReminderOccurrence, WeekdayLabel, WeekdayOrder, zReminderOccurrence } from "@household/contracts";
 import { addLocalDays, atLocal, localDate, localTime, startOfLocalDay } from "../time.ts";
 import { cronTimes, cronTimesBetween } from "./when.ts";
 
@@ -60,3 +60,40 @@ export function occurrenceIn(value: string | null): ReminderOccurrence | null {
 
 /** GT-14: whether a repeating reminder is still at this occurrence (a tap on one already past changes nothing). */
 export const isAt = (r: Stored, o: { date: LocalDate; time: string | null }): boolean => r.date === o.date && r.time === o.time;
+
+/** Cron's day-of-week numbers (0 and 7 are Sunday) as the house's weekdays. */
+const CRON_DAYS = [6, 0, 1, 2, 3, 4, 5, 6] as const;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The weekdays a cron day-of-week field names ("1", "1,4", "1-5"), in week order, or null for anything else. */
+function cronDays(field: string): number[] | null {
+  const out = new Set<number>();
+  for (const part of field.split(",")) {
+    const range = /^(\d)(?:-(\d))?$/.exec(part);
+    if (range?.[1] === undefined) return null;
+    const from = Number(range[1]);
+    const to = range[2] === undefined ? from : Number(range[2]);
+    if (to < from || to > 7) return null;
+    for (let d = from; d <= to; d++) out.add(CRON_DAYS[d] ?? 0);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * GT-14: how often a repeating reminder comes, in words: "every Monday at 07:00", "every day at 07:00",
+ * "every weekday at 19:30", "every Monday and Thursday at 07:00". Any other cron is "on its schedule".
+ */
+export function cronWords(cron: string): string {
+  const [minute = "", hour = "", dom = "", month = "", dow = ""] = cron.trim().split(/\s+/);
+  const simple = /^\d+$/.test(minute) && /^\d+$/.test(hour) && dom === "*" && month === "*";
+  if (!simple) return "on its own schedule";
+  const at = `at ${pad(Number(hour))}:${pad(Number(minute))}`;
+  if (dow === "*") return `every day ${at}`;
+  const days = cronDays(dow);
+  if (days === null) return `on its own schedule, ${at}`;
+  if (days.length === 7) return `every day ${at}`;
+  if (days.join(",") === "0,1,2,3,4") return `every weekday ${at}`;
+  if (days.join(",") === "5,6") return `every weekend day ${at}`;
+  const names = days.map((d) => WeekdayLabel[WeekdayOrder[d] ?? WeekdayOrder[0]]);
+  return `every ${names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`} ${at}`;
+}

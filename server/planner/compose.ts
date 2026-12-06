@@ -26,7 +26,7 @@ import { addLocalDays, atLocal, clock, localDate, longDate, shortWeekday, startO
 import { contextLine, eventsOn, type HouseFacts, modeOn, nameOf } from "../rules/day.ts";
 import type { RuleItem } from "../rules/nudges.ts";
 import { reminderPeople, reminderSection } from "../rules/remind.ts";
-import { repeatWords, tapValue } from "../rules/repeat.ts";
+import { cronWords, repeatWords, tapValue } from "../rules/repeat.ts";
 import { firstDayBlocks, type HouseFill } from "./first-day.ts";
 import { pencilValue } from "./pencil.ts";
 
@@ -167,7 +167,8 @@ function reminderBlocks(input: ComposeInput): Block[] {
         provenance: Provenance.person,
         time: r.time,
         title: r.text,
-        detail: `For ${reminderPeople(r, facts.people)}`,
+        // GT-14: a repeating one says how often, on its card.
+        detail: `For ${reminderPeople(r, facts.people)}${r.cron === null ? "" : ` · ${cronWords(r.cron)}`}`,
         ref,
         // GT-14: a repeating one's buttons name this occurrence, so a tap on one already past changes nothing.
         actions: [

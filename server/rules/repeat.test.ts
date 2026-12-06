@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { atLocal } from "../time.ts";
-import { caughtUp, isAt, nextOccurrence, occurrenceIn, repeatWords, tapValue } from "./repeat.ts";
+import { caughtUp, cronWords, isAt, nextOccurrence, occurrenceIn, repeatWords, tapValue } from "./repeat.ts";
 
 const TZ = "Europe/London";
 const MON = "2026-11-02";
@@ -58,5 +58,18 @@ describe("GT-14: a repeating reminder moves on from one occurrence to the next",
     expect(isAt({ date: NEXT_MON, time: "07:00" }, { date: MON, time: "07:00" })).toBe(false);
     expect(repeatWords(bins(MON))).toBe(", repeating");
     expect(repeatWords({ cron: null })).toBe("");
+  });
+});
+
+describe("GT-14: a repeating reminder said back in words", () => {
+  test("[GT-14][CAP-10] how often it comes, in the house's words", () => {
+    expect(cronWords(BINS)).toBe("every Monday at 07:00");
+    expect(cronWords("30 19 * * 1-5")).toBe("every weekday at 19:30");
+    expect(cronWords("0 7 * * *")).toBe("every day at 07:00");
+    expect(cronWords("0 7 * * 1,4")).toBe("every Monday and Thursday at 07:00");
+    expect(cronWords("0 9 * * 0")).toBe("every Sunday at 09:00");
+    expect(cronWords("0 9 * * 7")).toBe("every Sunday at 09:00");
+    expect(cronWords("0 9 * * 6,0")).toBe("every weekend day at 09:00");
+    expect(cronWords("0 7 1 * *")).toBe("on its own schedule");
   });
 });
