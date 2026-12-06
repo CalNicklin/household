@@ -10,8 +10,8 @@ import {
   PracticeTranscriber,
 } from "../../practice/fakes.ts";
 import { type Env, houseCalendars } from "../env.ts";
-import type { CalendarPush, CalendarSource, Clock, ObjectStore, Ports, ShoppingHelper } from "../ports.ts";
-import { GoogleCalendarPush, GoogleCalendarSource, refreshingTokenProvider } from "./google-calendar.ts";
+import type { CalendarPush, CalendarSource, CalendarWriter, Clock, ObjectStore, Ports, ShoppingHelper } from "../ports.ts";
+import { GoogleCalendarPush, GoogleCalendarSource, GoogleCalendarWriter, refreshingTokenProvider } from "./google-calendar.ts";
 import { HindsightMemory } from "./hindsight-memory.ts";
 import { NoShoppingHelper } from "./shopping-helper.ts";
 import { FsObjectStore, S3ObjectStore } from "./s3-object-store.ts";
@@ -95,6 +95,7 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
 
   let calendar: CalendarSource;
   let calendarPush: CalendarPush | undefined;
+  let calendarWriter: CalendarWriter;
   const calendars = houseCalendars(env);
   if (calendars.length > 0 && env.GOOGLE_ACCESS_TOKEN_FILE !== undefined) {
     const getAccessToken = googleTokenFromFile(env.GOOGLE_ACCESS_TOKEN_FILE, clock);
@@ -108,9 +109,12 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
       ...(options.workCalendarIds === undefined ? {} : { workCalendarIds: options.workCalendarIds }),
     });
     calendarPush = new GoogleCalendarPush({ calendarIds: calendars.map((c) => c.calendarId), getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
+    calendarWriter = new GoogleCalendarWriter({ getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
   } else {
     missing.push("calendar");
-    calendar = new PracticeCalendar();
+    const practice = new PracticeCalendar();
+    calendar = practice;
+    calendarWriter = practice;
   }
 
   let messenger: Ports["messenger"];
@@ -151,7 +155,7 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
   }
 
   return {
-    ports: { clock, calendar, ...(calendarPush === undefined ? {} : { calendarPush }), weather: new OpenMeteoWeather(), messenger, objects, memory, shopping, transcriber },
+    ports: { clock, calendar, calendarWriter, ...(calendarPush === undefined ? {} : { calendarPush }), weather: new OpenMeteoWeather(), messenger, objects, memory, shopping, transcriber },
     missing,
   };
 }

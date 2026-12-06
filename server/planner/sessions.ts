@@ -97,6 +97,12 @@ export function sessionWeeks(from: LocalDate, to: LocalDate): { from: LocalDate;
 
 const MINUTE = 60_000;
 
+/** RTN-3 / RTN-4: "Tom's routine · 60 min": under a session on Today and Week, and on its calendar event. */
+export function sessionDetail(s: RoutineSession, people: readonly Person[]): string {
+  const minutes = Math.round((new Date(s.endsAt ?? "").getTime() - new Date(s.startsAt ?? "").getTime()) / MINUTE);
+  return `${nameOf(people, s.owner)}'s routine · ${minutes} min`;
+}
+
 /**
  * RTN-3: a day's routine sessions, as events at their time; none on a slow, sick or away day (`dayOff`),
  * even one placed before the day became one. On Today, also what had no room this week, said once and
@@ -107,24 +113,23 @@ export function sessionBlocks(sessions: readonly RoutineSession[], day: { date: 
   const { date, today } = day;
   const placed: Block[] = sessions
     .filter((s) => !day.dayOff && s.status === RoutineSessionStatus.placed && s.startsAt !== null && s.endsAt !== null && localDate(new Date(s.startsAt), timeZone) === date)
-    .map((s) => {
-      const minutes = Math.round((new Date(s.endsAt ?? "").getTime() - new Date(s.startsAt ?? "").getTime()) / MINUTE);
-      return {
-        id: `routine-session:${s.id}`,
-        type: BlockType.event,
-        section: Section.later,
-        placement: Placement.main,
-        reason: `${nameOf(people, s.owner)}'s routine, placed by the house in their free time this week`,
-        provenance: Provenance.planner,
-        time: clock(s.startsAt ?? "", timeZone),
-        title: s.title,
-        detail: `${nameOf(people, s.owner)}'s routine · ${minutes} min`,
-        ref: `routine-session:${s.id}`,
-      };
-    });
+    .map((s) => ({
+      id: `routine-session:${s.id}`,
+      type: BlockType.event,
+      section: Section.later,
+      placement: Placement.main,
+      reason: `${nameOf(people, s.owner)}'s routine, placed by the house in their free time this week`,
+      provenance: Provenance.planner,
+      time: clock(s.startsAt ?? "", timeZone),
+      title: s.title,
+      detail: sessionDetail(s, people),
+      ref: `routine-session:${s.id}`,
+    }));
   if (date !== today) return placed;
   const unplaced = sessions.filter((s) => s.status === RoutineSessionStatus.unplaced && s.owner === person && !s.toldInChat && localDate(new Date(s.decidedAt), timeZone) === today);
-  const notices: Block[] = [...new Set(unplaced.map((s) => s.routine))].flatMap((routine) => {
+  // One notice per routine, by name: they were decided at the same moment, so their order is the reader's.
+  const routines = [...new Set(unplaced.toSorted((a, b) => a.title.localeCompare(b.title)).map((s) => s.routine))];
+  const notices: Block[] = routines.flatMap((routine) => {
     const mine = unplaced.filter((s) => s.routine === routine);
     const first = mine[0];
     if (first === undefined) return [];

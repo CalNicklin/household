@@ -207,5 +207,13 @@ export const adapter: Adapter = {
       const accepted = await calendarChanged(rt, { channelId: "practice", token: rt.env.CALENDAR_WEBHOOK_TOKEN, state: "exists", messageNumber: `${Date.now()}-${practiceMessageNumber}` });
       return c.json({ ok: true, jobId: accepted?.jobId ?? null });
     });
+    /** Practice only (RTN-4): the events the house made on one practice calendar, as Google would show them. */
+    app.get("/api/practice/calendar", (c) => {
+      const calendar = rt.ports.calendar;
+      if (!(calendar instanceof PracticeCalendar)) return c.json({ error: "not the practice calendar" }, 400);
+      const id = c.req.query("calendar") ?? "";
+      if (!calendar.calendars.some((x) => x.calendarId === id)) return c.json({ error: "no such practice calendar" }, 404);
+      return c.json({ calendar: id, madeByHouse: calendar.madeByHouse(id) });
+    });
   },
 };

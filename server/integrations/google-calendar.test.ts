@@ -1,12 +1,16 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeServer, json } from "./fake-http.ts";
-import { GOOGLE_CALENDAR_SCOPE, GoogleCalendarPush, GoogleCalendarSource, listCalendars, parseCalendarNotification, refreshingTokenProvider } from "./google-calendar.ts";
+import { GOOGLE_CALENDAR_SCOPE, GoogleCalendarPush, GoogleCalendarSource, GoogleCalendarWriter, listCalendars, parseCalendarNotification, refreshingTokenProvider, sessionEventId } from "./google-calendar.ts";
 
 /** HOU-168: made up per run, so no credential-shaped literal is in the repo. */
 const REFRESH = randomBytes(12).toString("base64url");
 const CHANNEL_TOKEN = randomBytes(12).toString("hex");
 const ACCESS = randomBytes(12).toString("base64url");
+
+const TOMS = "tom@practice.home";
+const SESSION = randomUUID();
+const SESSION_EVENT = { session: SESSION, title: "Bike rides", detail: "Tom's routine · 60 min", startsAt: "2026-11-03T18:00:00.000Z", endsAt: "2026-11-03T19:00:00.000Z" };
 
 const servers: { close: () => Promise<void> }[] = [];
 afterEach(async () => {
@@ -191,6 +195,53 @@ describe("Google Calendar source", () => {
     expect(server.requests[0]?.headers.authorization).toBe("Bearer a");
     const methods = Object.getOwnPropertyNames(GoogleCalendarPush.prototype);
     for (const m of methods) expect(m).not.toMatch(/insert|patch|update|delete|move|create|quickAdd|import|write|remove/i);
+  });
+
+  it("[RTN-4][PRV-1] adds a routine session to its owner's calendar as an event marked as the house's, and can do nothing else", async () => {
+    const server = await fakeServer((req, res) => json(res, 200, { id: "x" }));
+    servers.push(server);
+    const writer = new GoogleCalendarWriter({ getAccessToken: async () => ACCESS, baseUrl: server.url });
+    const out = await writer.addSession(TOMS, SESSION_EVENT);
+    expect(out).toEqual({ eventId: `hhrs${SESSION.replaceAll("-", "")}` });
+    expect(server.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /calendars/tom%40practice.home/events?sendUpdates=none"]);
+    expect(server.requests[0]?.headers.authorization).toBe(`Bearer ${ACCESS}`);
+    expect(JSON.parse(server.requests[0]?.body.toString() ?? "{}")).toMatchObject({
+      id: out.eventId,
+      summary: "Bike rides",
+      start: { dateTime: "2026-11-03T18:00:00.000Z" },
+      end: { dateTime: "2026-11-03T19:00:00.000Z" },
+      reminders: { useDefault: false },
+      extendedProperties: { private: { household: "routine-session", householdSession: SESSION } },
+    });
+    expect(JSON.parse(server.requests[0]?.body.toString() ?? "{}").description).toMatch(/^Tom's routine · 60 min\n\nPut here by the household app/);
+    // It can only add: no method changes, moves or deletes an event.
+    expect(Object.getOwnPropertyNames(GoogleCalendarWriter.prototype).toSorted((a, b) => a.localeCompare(b))).toEqual(["addSession", "constructor"]);
+    expect(() => sessionEventId("not-a-uuid")).toThrow(/UUID/);
+  });
+
+  it("[RTN-4][PRV-1] adding a session again finds the house's own event and makes no second one; an id taken by anyone else's event is left as it is", async () => {
+    let there: unknown = { id: "e", extendedProperties: { private: { household: "routine-session", householdSession: SESSION } } };
+    const server = await fakeServer((req, res) => (req.method === "POST" ? json(res, 409, { error: { code: 409, message: "The requested identifier already exists." } }) : json(res, 200, there)));
+    servers.push(server);
+    const writer = new GoogleCalendarWriter({ getAccessToken: async () => ACCESS, baseUrl: server.url });
+    expect(await writer.addSession(TOMS, SESSION_EVENT)).toEqual({ eventId: sessionEventId(SESSION) });
+    there = { id: "e", summary: "Dentist" };
+    await expect(writer.addSession(TOMS, SESSION_EVENT)).rejects.toThrow(/left as it is/);
+    there = { id: "e", extendedProperties: { private: { household: "routine-session", householdSession: "another-session" } } };
+    await expect(writer.addSession(TOMS, SESSION_EVENT)).rejects.toThrow(/left as it is/);
+    // Only ever the insert and a look at what holds the id: nothing changed or deleted.
+    expect(new Set(server.requests.map((r) => r.method))).toEqual(new Set(["POST", "GET"]));
+    expect(server.requests.filter((r) => r.method === "GET").map((r) => r.path)).toEqual(Array.from({ length: 3 }, () => `/calendars/tom%40practice.home/events/${sessionEventId(SESSION)}`));
+  });
+
+  it("[RTN-4] a session the house put on a calendar is left out of what the house reads back", async () => {
+    const mine = { id: sessionEventId(SESSION), summary: "Bike rides", start: { dateTime: "2026-11-03T18:00:00Z" }, end: { dateTime: "2026-11-03T19:00:00Z" }, extendedProperties: { private: { household: "routine-session", householdSession: SESSION } } };
+    const theirs = { id: "e2", summary: "Football", start: { dateTime: "2026-11-04T18:00:00Z" }, end: { dateTime: "2026-11-04T19:00:00Z" }, extendedProperties: { private: { household: "something else" } } };
+    const server = await fakeServer((req, res) => json(res, 200, { items: [mine, theirs], nextSyncToken: "s1" }));
+    servers.push(server);
+    const read = await source(server.url, [{ calendarId: TOMS, owner: "tom" }]).changes({});
+    expect(read.upserts.map((e) => e.title)).toEqual(["Football"]);
+    expect(read.deletedExternalIds).toEqual([]);
   });
 
   it("lists the calendars it can see by name and ID only, across pages", async () => {

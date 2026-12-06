@@ -12,6 +12,7 @@ import { addLocalDays, localDate, longDate, startOfLocalDay } from "../time.ts";
 import { updateScores, wellbeingNudges } from "../wellbeing/run.ts";
 import { jobRuntime } from "./context.ts";
 import { planDay } from "./plan-day.ts";
+import { sessionsToCalendars } from "./session-calendar.ts";
 
 type Usage = { inputTokens: number; outputTokens: number; costMicros: number };
 
@@ -157,6 +158,24 @@ async function placeRoutines(): Promise<void> {
   );
 }
 
+/**
+ * RTN-4: placed sessions not yet on their owners' calendars go there. Each morning after placing, and
+ * each hour, so one that couldn't be written is tried again within the hour. It never stops a plan.
+ */
+async function sessionsToCalendar(): Promise<void> {
+  const rt = jobRuntime();
+  await DBOS.runStep(
+    async () => {
+      try {
+        await sessionsToCalendars(rt);
+      } catch (error) {
+        console.warn(JSON.stringify({ event: "routine-calendar-write-failed", error: error instanceof Error ? error.message : String(error) }));
+      }
+    },
+    { name: "sessions-to-calendar" },
+  );
+}
+
 /** CH-5: what each timer does. Timers arrive as messages like everything else (PLT-1). */
 export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: string): Promise<Usage> {
   const rt = jobRuntime();
@@ -176,6 +195,7 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
       );
       await remindersToBacklog(today);
       await placeRoutines();
+      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:morning-plan");
       await plan(jobId, addLocalDays(today, 1), totals, "timer:morning-plan");
       await dispatchDue(jobId, today);
@@ -183,6 +203,7 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
     }
     case TimerKind.hourlyRefresh:
       await remindersToBacklog(today);
+      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:hourly-refresh");
       await dispatchDue(jobId, today);
       await dispatchReminders(jobId, today);
@@ -194,6 +215,7 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
       // HOU-149: someone looked and today had no plan. Plan today only; rule nudges keep to their own timers.
       // RTN-3: a missed morning timer also missed placing the week's routines, so place them now.
       await placeRoutines();
+      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:catch-up-plan");
       break;
     case TimerKind.bins:

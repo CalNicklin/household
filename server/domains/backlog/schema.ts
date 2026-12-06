@@ -92,6 +92,8 @@ export const routineSessions = pgTable("routine_sessions", {
   endsAt: at("ends_at"),
   toldInChat: boolean("told_in_chat").notNull(),
   decidedAt: at("decided_at").notNull(),
+  /** RTN-4: the event the house made for it on its owner's calendar (`calendarId/eventId`). */
+  calendarEvent: text("calendar_event"),
 });
 
 export const routinesRelations = relations(routines, ({ many }) => ({ sessions: many(routineSessions) }));

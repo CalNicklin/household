@@ -391,7 +391,11 @@ export function houseTools(scope: JobScope) {
       const now = scope.rt.ports.clock.now();
       // A placing that fails (a calendar outage) leaves them saved, and the next morning's timer places them.
       const when = await placeWeek(scope.rt, saved, now, true, (input) => api.backlog.placeOwnSessions(input)).then(
-        (placed) => (placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`),
+        (placed) => {
+          // RTN-4: the sessions go on their owner's own calendar once the reply has gone.
+          scope.effects.sessionsToCalendar = true;
+          return placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`;
+        },
         (error: unknown) => {
           console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));
           return ` I couldn't find ${saved.length === 1 ? "it" : "them"} a place in your week just now; I'll try again first thing tomorrow.`;

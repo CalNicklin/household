@@ -353,8 +353,12 @@ message arrive as them (and refuses the other adult's ID), and no output contain
 ### Google Calendar
 
 The house reads **three** calendars through one Google sign-in (Cal's): Cal's own, Chloe's (which she
-shares with Cal's account) and the shared family calendar, with the `calendar.readonly` scope only: it
-can't add, move or delete an event (PRV-1). Whose each calendar is goes in `GOOGLE_CALENDARS`
+shares with Cal's account) and the shared family calendar, with the `calendar.readonly` scope. The one
+thing it writes is a routine's placed sessions (RTN-4), each on its owner's own calendar (never the
+shared one), with the `calendar.events` scope: every such event is marked as made by the app (a private
+`household: routine-session` property and the line "Put here by the household app"), and the app has
+no way to move or delete any event, its own included (PRV-1). It leaves its own events out of what it
+reads, as they are on Today and Week already. Whose each calendar is goes in `GOOGLE_CALENDARS`
 (`owner:calendarId`, the owner being a person's ID from the household setup, or `shared`):
 
 - an event on Cal's or Chloe's calendar is theirs (unless they declined it);
@@ -386,7 +390,7 @@ family calendar, at <https://console.cloud.google.com/>:
 - Create a project, e.g. `household`. **APIs & Services → Library → Google Calendar API → Enable.**
 - **Google Auth Platform** (the OAuth consent screen) → Get started: app name `Household`, your email,
   audience **External**. Under **Data access → Add or remove scopes**, add only
-  `https://www.googleapis.com/auth/calendar.readonly`. Under **Audience → Test users**, add both adults'
+  `https://www.googleapis.com/auth/calendar.readonly` and `https://www.googleapis.com/auth/calendar.events`. Under **Audience → Test users**, add both adults'
   Google addresses. Leave the publishing status on **Testing** (but see the 7-day limit below).
 - **Clients → Create client**, application type **Desktop app**, name `household laptop` → Create →
   **Download JSON** (`client_secret_….json`). It holds the client secret: keep it in the password
@@ -399,10 +403,18 @@ pnpm google:connect --client ~/Downloads/client_secret_….json
 ```
 
 It prints a Google link. Open it, sign in as the account with the family calendar, pass the "Google
-hasn't verified this app" page (Continue: it is your own app), allow "See … your calendars", and the
-terminal says `Wrote google.json (mode 600, read-only calendar access)`. It uses a loopback redirect
+hasn't verified this app" page (Continue: it is your own app), allow "See … your calendars" and "View
+and edit events on all your calendars", and the terminal says `Wrote google.json (mode 600: reads the
+calendars, and can add the house's own routine sessions)`. It uses a loopback redirect
 (`http://127.0.0.1:<port>/`) with PKCE and a random state, refuses anything wider than
-`calendar.readonly`, and never prints the refresh token. Don't open or paste `google.json`.
+`calendar.readonly` and `calendar.events`, and never prints the refresh token. Don't open or paste
+`google.json`. Leaving the second box unticked is allowed: routine sessions then stay in the app only,
+and each hour's try to add them is logged as `routine-calendar-write-failed`.
+
+**Already connected before routines went on the calendar (RTN-4)?** The old `google.json` can only
+read. Add `calendar.events` to the consent screen's scopes (step 1), then do steps 2 and 3 again. The
+house picks up the new file without a restart, and the next hourly refresh puts this week's sessions
+on their owners' calendars.
 
 **3. Copy it to the server** (into your home directory there, then where only the app can read it):
 
@@ -414,8 +426,10 @@ sudo install -o 10001 -g root -m 400 ~/google.json /srv/household/credentials/go
 
 **4. Chloe shares her calendar with Cal's account** (once, Chloe, on a computer): at
 <https://calendar.google.com/>, **Settings → Settings for my calendars → (her calendar) → Share with
-specific people or groups → Add people and groups**, enter Cal's Google address, permission **See all
-event details**, Send. ("See only free/busy" also works, but then her events show only as "Busy".)
+specific people or groups → Add people and groups**, enter Cal's Google address, permission **Make
+changes to events**, Send. That lets the house put Chloe's routine sessions on her calendar (RTN-4).
+**See all event details** also works, but her sessions then stay in the app only ("See only free/busy"
+too, and her events then show only as "Busy").
 
 **5. Cal accepts the share:** open the "Chloe has shared a calendar with you" email in Cal's account and
 click the link to add it (it then shows under **Other calendars**).

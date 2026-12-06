@@ -12,6 +12,8 @@ export type Effects = {
   sitterAsk: { sitter: string; date: LocalDate; from: string }[];
   /** Memory to keep in Hindsight, for this person only (PLT-6). */
   remember: string[];
+  /** RTN-4: routine sessions were placed; put them on their owners' calendars. */
+  sessionsToCalendar: boolean;
 };
 
 export type ToolCall = { tool: string; input: unknown; output: unknown };
@@ -31,7 +33,7 @@ export type JobScope = {
 };
 
 export function emptyEffects(): Effects {
-  return { replan: [], long: [], notify: [], closeRefs: [], sitterAsk: [], remember: [] };
+  return { replan: [], long: [], notify: [], closeRefs: [], sitterAsk: [], remember: [], sessionsToCalendar: false };
 }
 
 export function jobScope(rt: Runtime, jobId: string, messageId: string, person: string | null, channel: Channel): JobScope {

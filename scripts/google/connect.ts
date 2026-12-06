@@ -3,13 +3,15 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { z } from "zod";
-import { GOOGLE_CALENDAR_SCOPE } from "../../server/integrations/google-calendar.ts";
+import { GOOGLE_CALENDAR_SCOPE, GOOGLE_CALENDAR_SCOPES } from "../../server/integrations/google-calendar.ts";
 
 /**
  * HOU-147: get the real house a Google refresh token, on Cal's laptop, without the token ever being
  * shown or pasted. The OAuth installed-app flow (RFC 8252): a loopback redirect on 127.0.0.1, PKCE
- * (S256) and a random state, asking for `calendar.readonly` only (PRV-1). The token is written to a
- * file with mode 600 and never printed; the file then goes to the server with scp.
+ * (S256) and a random state, asking for `calendar.readonly` and `calendar.events` only (PRV-1): reading
+ * the calendars, and adding routine sessions to their owners' calendars (RTN-4). A grant of anything
+ * else is refused. The token is written to a file with mode 600 and never printed; the file then goes to
+ * the server with scp.
  */
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -112,7 +114,7 @@ export async function connectGoogle(o: ConnectOptions): Promise<void> {
       client_id: client.client_id,
       redirect_uri: loopback,
       response_type: "code",
-      scope: GOOGLE_CALENDAR_SCOPE,
+      scope: GOOGLE_CALENDAR_SCOPES.join(" "),
       code_challenge: challenge,
       code_challenge_method: "S256",
       state,
@@ -135,11 +137,13 @@ export async function connectGoogle(o: ConnectOptions): Promise<void> {
   }
   const token = zTokenResponse.parse(await response.json());
   const granted = (token.scope ?? "").split(" ").filter((s) => s !== "");
-  if (granted.length === 0 || granted.some((s) => s !== GOOGLE_CALENDAR_SCOPE)) throw new ConnectError(`Google granted "${granted.join(" ")}", not only ${GOOGLE_CALENDAR_SCOPE}; nothing was written`);
+  // Reading is needed; adding sessions can be left unticked on Google's screen (they then stay in the app only).
+  if (!granted.includes(GOOGLE_CALENDAR_SCOPE) || granted.some((s) => !GOOGLE_CALENDAR_SCOPES.includes(s)))
+    throw new ConnectError(`Google granted "${granted.join(" ")}", not ${GOOGLE_CALENDAR_SCOPES.join(" and ")} only; nothing was written`);
   if (token.refresh_token === undefined)
     throw new ConnectError("Google gave no refresh token; nothing was written. Remove the app's access at https://myaccount.google.com/connections and run this again");
   await writePrivate(o.out, { client_id: client.client_id, client_secret: client.client_secret, refresh_token: token.refresh_token });
-  o.log(`Wrote ${o.out} (mode 600, read-only calendar access). It holds the refresh token: don't open, paste or commit it.`);
+  o.log(`Wrote ${o.out} (mode 600: reads the calendars, and can add the house's own routine sessions). It holds the refresh token: don't open, paste or commit it.`);
 }
 
 export function isConnectError(error: unknown): error is Error {

@@ -1,0 +1,1 @@
+ALTER TABLE "routine_sessions" ADD COLUMN "calendar_event" text;

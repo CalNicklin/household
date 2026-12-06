@@ -33,6 +33,7 @@ import {
   zRoutineIdsInput,
   zRoutineSession,
   zRoutineSetInput,
+  zSessionOnCalendarInput,
   zUpcomingRemindersInput,
 } from "@household/contracts";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
@@ -82,6 +83,7 @@ const toSession = (s: typeof schema.routineSessions.$inferSelect, r: Pick<typeof
   endsAt: s.endsAt === null ? null : iso(s.endsAt),
   toldInChat: s.toldInChat,
   decidedAt: iso(s.decidedAt),
+  calendarEvent: s.calendarEvent,
 });
 
 const toRoutine = (r: typeof schema.routines.$inferSelect): Routine => ({
@@ -471,7 +473,7 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         const rows = await db.query.routineSessions.findMany({
           where: and(gte(schema.routineSessions.week, input.from), lte(schema.routineSessions.week, input.to)),
           with: { routine: true },
-          orderBy: [asc(schema.routineSessions.startsAt), asc(schema.routineSessions.decidedAt)],
+          orderBy: [asc(schema.routineSessions.startsAt), asc(schema.routineSessions.decidedAt), asc(schema.routineSessions.id)],
         });
         return rows.filter((s) => s.routine.status === RoutineStatus.active).map((s) => toSession(s, s.routine));
       }),
@@ -491,6 +493,17 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         if (owner === null) forbid("PRV-1: a routine's sessions are placed for its owner");
         return placeSessions(ctx, input, owner);
       }),
+
+    /**
+     * RTN-4: the event the house made on its owner's calendar for a placed session. Kept once: a session
+     * that already has its event keeps it, so a write repeated after a retry changes nothing.
+     */
+    sessionOnCalendar: systemProcedure.input(zSessionOnCalendarInput).mutation(async ({ input }) => {
+      await db
+        .update(schema.routineSessions)
+        .set({ calendarEvent: input.calendarEvent })
+        .where(and(eq(schema.routineSessions.id, input.session), eq(schema.routineSessions.status, RoutineSessionStatus.placed), isNull(schema.routineSessions.calendarEvent)));
+    }),
 
     routines: readProcedure
       .input(zRoutineIdsInput)

@@ -276,6 +276,8 @@ export const zRoutineSession = z.object({
   endsAt: zIsoDateTime.nullable(),
   toldInChat: z.boolean(),
   decidedAt: zIsoDateTime,
+  /** RTN-4: the event the house made for it on its owner's own calendar (`calendarId/eventId`), once made. */
+  calendarEvent: z.string().nullable(),
 });
 export type RoutineSession = z.infer<typeof zRoutineSession>;
 

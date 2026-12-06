@@ -6,6 +6,7 @@ import { messageSitter, notify } from "../notify/notify.ts";
 import { longDate } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { planDay } from "./plan-day.ts";
+import { sessionsToCalendars } from "./session-calendar.ts";
 
 type Usage = { inputTokens: number; outputTokens: number; costMicros: number };
 /** HOU-170: a re-plan that failed, for the job's record; it is being retried in the background. */
@@ -28,6 +29,18 @@ export async function applyEffects(jobId: string, effects: Effects, person: stri
         await messageSitter(rt, s.sitter, `Hi ${s.sitter}, are you free to babysit on ${longDate(s.date)} in the evening? — ${from} (sent from our household app)`);
       },
       { name: `sitter:${s.sitter}:${s.date}` },
+    );
+  // RTN-4: sessions just placed go on their owners' calendars; one that can't is tried again within the hour.
+  if (effects.sessionsToCalendar)
+    await DBOS.runStep(
+      async () => {
+        try {
+          await sessionsToCalendars(rt);
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "routine-calendar-write-failed", error: error instanceof Error ? error.message : String(error) }));
+        }
+      },
+      { name: "sessions-to-calendar" },
     );
   if (person !== null) for (const [i, m] of effects.remember.entries()) await DBOS.runStep(async () => rt.ports.memory.retain({ household: rt.env.HOUSEHOLD_ID, person }, m), { name: `remember:${i}` });
   const dates: LocalDate[] = [...new Set(effects.replan)];

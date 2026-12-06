@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { fakeServer, json } from "../../server/integrations/fake-http.ts";
-import { GOOGLE_CALENDAR_SCOPE } from "../../server/integrations/google-calendar.ts";
+import { GOOGLE_CALENDAR_EVENTS_SCOPE, GOOGLE_CALENDAR_SCOPE } from "../../server/integrations/google-calendar.ts";
 import { connectGoogle } from "./connect.ts";
 
 /** HOU-147: `pnpm google:connect` against a stand-in Google token endpoint; the test plays the browser. */
@@ -64,13 +64,13 @@ async function run(options: { token?: (form: URLSearchParams) => { status: numbe
 }
 
 describe("pnpm google:connect (HOU-147)", () => {
-  test("[PRV-1] asks for calendar.readonly only, with PKCE S256, a state and a loopback redirect, and writes google.json mode 600 without printing the token", async () => {
+  test("[PRV-1][RTN-4] asks for calendar.readonly and calendar.events only, with PKCE S256, a state and a loopback redirect, and writes google.json mode 600 without printing the token", async () => {
     const r = await run({});
     expect(r.error).toBeNull();
     const c = r.consent;
     if (c === null) throw new Error("no consent link");
     expect(c.origin + c.pathname).toBe("https://accounts.example/o/oauth2/v2/auth");
-    expect(c.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/calendar.readonly");
+    expect(c.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events");
     expect(c.searchParams.get("client_id")).toBe("cid.apps.googleusercontent.com");
     expect(c.searchParams.get("response_type")).toBe("code");
     expect(c.searchParams.get("code_challenge_method")).toBe("S256");
@@ -128,9 +128,21 @@ describe("pnpm google:connect (HOU-147)", () => {
     expect(() => statSync(r.out)).toThrow(/ENOENT/);
   });
 
-  test("[PRV-1] a grant wider than calendar.readonly is refused and nothing is written", async () => {
-    const r = await run({ token: () => ({ status: 200, body: { access_token: "a", refresh_token: REFRESH, scope: `${GOOGLE_CALENDAR_SCOPE} https://www.googleapis.com/auth/calendar` } }) });
-    expect(r.error?.message).toMatch(/not only/);
+  test("[PRV-1][RTN-4] a grant of reading and adding events is kept, and so is reading alone (adding unticked)", async () => {
+    for (const scope of [`${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_EVENTS_SCOPE}`, `${GOOGLE_CALENDAR_EVENTS_SCOPE} ${GOOGLE_CALENDAR_SCOPE}`, GOOGLE_CALENDAR_SCOPE]) {
+      const r = await run({ token: () => ({ status: 200, body: { access_token: "a", refresh_token: REFRESH, scope } }) });
+      expect(r.error, scope).toBeNull();
+      expect(JSON.parse(readFileSync(r.out, "utf8"))).toMatchObject({ refresh_token: REFRESH });
+    }
+  });
+
+  test("[PRV-1] a grant wider than calendar.readonly and calendar.events, or without reading, is refused and nothing is written", async () => {
+    const wider = await run({ token: () => ({ status: 200, body: { access_token: "a", refresh_token: REFRESH, scope: `${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_EVENTS_SCOPE} https://www.googleapis.com/auth/calendar` } }) });
+    expect(wider.error?.message).toMatch(/only; nothing was written/);
+    expect(wider.error?.message).not.toContain(REFRESH);
+    expect(() => statSync(wider.out)).toThrow(/ENOENT/);
+    const r = await run({ token: () => ({ status: 200, body: { access_token: "a", refresh_token: REFRESH, scope: GOOGLE_CALENDAR_EVENTS_SCOPE } }) });
+    expect(r.error?.message).toMatch(/only; nothing was written/);
     expect(r.error?.message).not.toContain(REFRESH);
     expect(() => statSync(r.out)).toThrow(/ENOENT/);
   });
