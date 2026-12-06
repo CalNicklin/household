@@ -1,4 +1,4 @@
-import { type LocalDate, type Reminder, type ReminderOccurrence, WeekdayLabel, WeekdayOrder, zReminderOccurrence } from "@household/contracts";
+import { type LocalDate, type Reminder, type ReminderOccurrence, Weekday, WeekdayLabel, WeekdayOrder, zReminderOccurrence } from "@household/contracts";
 import { addLocalDays, atLocal, localDate, localTime, startOfLocalDay } from "../time.ts";
 import { cronTimes, cronTimesBetween } from "./when.ts";
 
@@ -94,6 +94,6 @@ export function cronWords(cron: string): string {
   if (days.length === 7) return `every day ${at}`;
   if (days.join(",") === "0,1,2,3,4") return `every weekday ${at}`;
   if (days.join(",") === "5,6") return `every weekend day ${at}`;
-  const names = days.map((d) => WeekdayLabel[WeekdayOrder[d] ?? WeekdayOrder[0]]);
+  const names = days.map((d) => WeekdayLabel[WeekdayOrder[d] ?? Weekday.mon]);
   return `every ${names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`} ${at}`;
 }
