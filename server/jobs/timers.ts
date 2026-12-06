@@ -4,7 +4,7 @@ import { updateLearning } from "../learning/learn.ts";
 import { notify } from "../notify/notify.ts";
 import { isShopNews } from "../planner/compose.ts";
 import { gatherFacts } from "../planner/gather.ts";
-import { placeWeek } from "../planner/sessions.ts";
+import { placeAhead } from "../planner/sessions.ts";
 import { adultsOf } from "../rules/day.ts";
 import { allRules, recipientsHomeAt } from "../rules/nudges.ts";
 import { isDue } from "../rules/remind.ts";
@@ -158,9 +158,10 @@ async function basketSummary(jobId: string, today: LocalDate): Promise<void> {
 }
 
 /**
- * RTN-3: each morning (and when a missed morning is caught up), every saved routine without sessions
- * this week gets them: on Monday that is the whole week, and on another day a routine the week's
- * placing missed. What had no room shows on Today.
+ * RTN-3: each morning (and when a missed morning is caught up), every saved routine gets sessions in
+ * each of the next four weeks it has none in yet, so the four weeks roll on: usually that is the week
+ * that has just come into reach, and a dry-weather routine's week once its forecast is out. What had no
+ * room shows on Today.
  */
 async function placeRoutines(): Promise<void> {
   const rt = jobRuntime();
@@ -170,7 +171,7 @@ async function placeRoutines(): Promise<void> {
       // A placing that fails never stops the day's plan (HOU-149): it is logged, and the next morning tries again.
       try {
         const routines = await api.backlog.activeRoutines();
-        if (routines.length > 0) await placeWeek(rt, routines, rt.ports.clock.now(), false, (input) => api.backlog.placeSessions(input));
+        if (routines.length > 0) await placeAhead(rt, routines, rt.ports.clock.now(), false, (input) => api.backlog.placeSessions(input));
       } catch (error) {
         console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));
       }

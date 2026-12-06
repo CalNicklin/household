@@ -1,5 +1,5 @@
 import { ConfirmAnswer, HandlerKind, Limits, type Routine, type RoutineChangeFromWords, zRoutineAttrs } from "@household/contracts";
-import { placedWords, placeWeek } from "../../planner/sessions.ts";
+import { ownCalendars, placeAhead, placedWords } from "../../planner/sessions.ts";
 import { changeFromWords, routineFromWords, routineTitles, routineWords, waitingSince } from "../../rules/routine.ts";
 import { localDate } from "../../time.ts";
 import { Effects } from "../effects.ts";
@@ -116,15 +116,16 @@ async function confirm(ctx: Ctx, items: InViewItem[], answer: ConfirmAnswer): Pr
     return { done: found.map((r) => ({ ref: null, kind: HandlerKind.routine, what: r.title })), say: `OK, I haven't saved ${found.length === 1 ? "it" : "them"}.` };
   }
   const saved = await scope.api.backlog.saveRoutines({ ids: found.map((r) => r.id), sourceMessage: scope.messageId });
-  // RTN-3: this week's sessions are placed at once, and the reply says when (and what had no room, once).
+  // RTN-3: the next four weeks' sessions are placed at once, and the reply says when (and what had no room, once).
   const now = scope.rt.ports.clock.now();
   const effects: NonNullable<Outcome["effects"]> = [];
   // A placing that fails (a calendar outage) leaves them saved, and the next morning's timer places them.
-  const when = await placeWeek(scope.rt, saved, now, true, (placing) => scope.api.backlog.placeOwnSessions(placing)).then(
+  const when = await placeAhead(scope.rt, saved, now, true, (placing) => scope.api.backlog.placeOwnSessions(placing)).then(
     (placed) => {
       // RTN-4: the sessions go on their owner's own calendar once the reply has gone.
       effects.push(Effects.sessionsToCalendar());
-      return placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone)}`;
+      const onCalendar = saved.every((r) => ownCalendars(scope.rt, r.owner).length === 1);
+      return placed.length === 0 ? "" : ` ${placedWords(placed, localDate(now, scope.rt.timeZone), scope.rt.timeZone, onCalendar)}`;
     },
     (error: unknown) => {
       console.warn(JSON.stringify({ event: "routine-placing-failed", error: error instanceof Error ? error.message : String(error) }));

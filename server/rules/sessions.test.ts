@@ -1,9 +1,9 @@
 import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section, Weekday } from "@household/contracts";
 import { describe, expect, test } from "vitest";
-import { placedWords, withSessions } from "../planner/sessions.ts";
+import { placedWords, weeksAhead, weekWords, withSessions } from "../planner/sessions.ts";
 import { atLocal, clock, localDate, localHour, weekdayOf } from "../time.ts";
 import type { HouseFacts } from "./day.ts";
-import { allowedSessionGaps, chooseSessions, daysLeft, placeRoutines, type SessionSlot, weekOf } from "./sessions.ts";
+import { allowedSessionGaps, chooseSessions, daysLeft, placeRoutines, sessionClashes, type SessionSlot, weekOf } from "./sessions.ts";
 
 const TZ = "Europe/London";
 const MON = "2026-11-02";
@@ -67,6 +67,7 @@ const ev = (id: string, section: Section, clockTime: string | null): Block => ({
 const ids = (blocks: Block[]) => blocks.map((b) => b.id);
 const append = (blocks: readonly Block[], extra: readonly Block[]) => [...blocks, ...extra];
 const time = (iso: string) => clock(iso, TZ);
+const slot = (date: LocalDate, hour: number): SessionSlot => ({ date, startsAt: at(date, hour).toISOString(), endsAt: at(date, hour + 1).toISOString() });
 
 describe("RTN-3: a routine's sessions go only where the rules allow, spread over the week", () => {
   test("[RTN-3] a week is Monday to Sunday, and only the days not over yet are placed", () => {
@@ -203,12 +204,50 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     const { chosen, missing } = chooseSessions(gaps, 3, TZ);
     expect(chosen.map(day)).toEqual(["sat", "sun"]);
     expect(missing).toBe(1);
-    expect(placedWords([{ routine: routine(), placed: chosen, missing }], "2026-11-06", TZ)).toBe("Placed in your free time: tomorrow at 10:00 and Sunday at 10:00. No room for it a third time this week, so it isn't on.");
-    expect(placedWords([{ routine: routine(), placed: [], missing: 3 }], MON, TZ)).toBe("No room for it this week, so it isn't on.");
+    expect(placedWords([{ routine: routine(), week: MON, placed: chosen, missing }], "2026-11-06", TZ)).toBe("Placed in your free time: tomorrow at 10:00 and Sunday at 10:00. No room for it a third time this week, so it isn't on.");
+    expect(placedWords([{ routine: routine(), week: MON, placed: [], missing: 3 }], MON, TZ)).toBe("No room for it this week, so it isn't on.");
     const guitar = routine({ id: "r2", title: "Guitar" });
-    expect(placedWords([{ routine: routine(), placed: chosen, missing }, { routine: guitar, placed: chosen.slice(0, 1), missing: 2 }], "2026-11-06", TZ)).toBe(
+    expect(placedWords([{ routine: routine(), week: MON, placed: chosen, missing }, { routine: guitar, week: MON, placed: chosen.slice(0, 1), missing: 2 }], "2026-11-06", TZ)).toBe(
       "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room this week for Bike ride a third time and Guitar a second and third time, so those aren't on.",
     );
+  });
+
+  test("[RTN-3] the next four weeks: the weeks they touch, rolling on each day, and how a week is said", () => {
+    expect(weeksAhead(MON)).toEqual([MON, "2026-11-09", "2026-11-16", "2026-11-23"]);
+    // On Tuesday the four weeks reach into the week of 30 November, so it is placed that morning.
+    expect(weeksAhead("2026-11-03")).toEqual([MON, "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]);
+    expect(weeksAhead("2026-11-08")).toEqual([MON, "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]);
+    expect(weekWords(MON, "2026-11-04")).toBe("this week");
+    expect(weekWords("2026-11-09", "2026-11-08")).toBe("next week");
+    expect(weekWords("2026-11-30", MON)).toBe("the week of 30 November");
+  });
+
+  test("[RTN-3][MOM-9] the reply says this week's times, then that the next four weeks are on too, and names any later week short of room", () => {
+    const bike = routine();
+    const guitar = routine({ id: "r2", title: "Guitar" });
+    const thisWeek = { routine: bike, week: MON, placed: [slot("2026-11-04", 18)], missing: 0 };
+    const later = (week: LocalDate, r: Routine, missing = 0) => ({ routine: r, week, placed: [slot(week, 18)], missing });
+    expect(placedWords([thisWeek, later("2026-11-09", bike), later("2026-11-16", bike)], MON, TZ)).toBe(
+      "Placed in your free time: Wednesday at 18:00. They're also on your Week and calendar for the next four weeks, and keep going after that.",
+    );
+    // Saved on a Sunday evening with no time left this week: only the weeks ahead.
+    expect(placedWords([{ routine: bike, week: MON, placed: [], missing: 3 }, later("2026-11-09", bike)], "2026-11-08", TZ)).toBe(
+      "No room for it this week, so it isn't on. They're on your Week and calendar for the next four weeks, and keep going after that.",
+    );
+    // RTN-4: with no calendar of their own the house writes to, they're on Week only.
+    expect(placedWords([thisWeek, later("2026-11-09", bike)], MON, TZ, false)).toBe("Placed in your free time: Wednesday at 18:00. They're also on your Week for the next four weeks, and keep going after that.");
+    expect(placedWords([thisWeek, later("2026-11-09", bike, 1), later("2026-11-16", guitar), later("2026-11-30", bike, 2), later("2026-11-30", guitar, 1)], MON, TZ)).toBe(
+      "Placed in your free time: Bike ride Wednesday at 18:00. They're also on your Week and calendar for the next four weeks, and keep going after that. Some later weeks are short of room, so not every session is on: Bike ride in next week and the week of 30 November and Guitar in the week of 30 November.",
+    );
+  });
+
+  test("[RTN-3] a session placed ahead is on top of something added to its owner's calendar since, and only then", () => {
+    const swim = { owner: "tom", startsAt: at(MON, 18).toISOString(), endsAt: at(MON, 19).toISOString() };
+    expect(sessionClashes(swim, [event("Dentist", at(MON, 18, 30), at(MON, 19, 30), ["tom"])])).toBe(true);
+    // Away counts too; someone else's event, or one just before, doesn't.
+    expect(sessionClashes(swim, [{ ...event("Trip", at(MON, 0), at("2026-11-03", 0), []), away: ["tom"] }])).toBe(true);
+    expect(sessionClashes(swim, [event("Call", at(MON, 18), at(MON, 19), ["priya"]), event("Run", at(MON, 17), at(MON, 18), ["tom"])])).toBe(false);
+    expect(sessionClashes({ ...swim, startsAt: null, endsAt: null }, [event("Dentist", at(MON, 18), at(MON, 19), ["tom"])])).toBe(false);
   });
 
   test("[RTN-3] a session sits among the day's timed things in time order", () => {

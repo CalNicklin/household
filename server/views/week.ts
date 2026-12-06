@@ -33,7 +33,7 @@ export async function weekView(rt: Runtime, person: string): Promise<WeekView> {
       compose({ date, now, facts, rules: allRules(facts, date, now).items, closed, pick: null, oneThing: null, question: null, screenNotes: [], shopping: [], avoid: new Set(), otherAdult: otherAdultOf(facts), fill: null, reminders });
     // HOU-156: Week leaves out the context line that names the mode, so a later day's mode card says it.
     const named = date === today ? blocks : blocks.map((b) => (b.type === BlockType.mode ? { ...b, heading: ModeLabel[b.mode] } : b));
-    days.push({ date, label: longDate(date), today: date === today, blocks: withSessions(withPencils(applyResponses(named, closed), pencilBlocks(pencilled, date, today, facts.people)), sessionBlocks(sessions, { date, today, dayOff: modeOn(facts, date, now) !== null }, facts.people, person, rt.timeZone), withPencils).filter((b) => b.type !== "composer" && b.type !== "context" && b.section !== Section.start) });
+    days.push({ date, label: longDate(date), today: date === today, blocks: withSessions(withPencils(applyResponses(named, closed), pencilBlocks(pencilled, date, today, facts.people)), sessionBlocks(sessions, { date, today, dayOff: modeOn(facts, date, now) !== null, events: facts.events }, facts.people, person, rt.timeZone), withPencils).filter((b) => b.type !== "composer" && b.type !== "context" && b.section !== Section.start) });
   }
   return { days };
 }

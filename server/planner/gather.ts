@@ -9,12 +9,13 @@ import { type BacklogPick, isShopNews, type OneThing } from "./compose.ts";
 import { type HouseFill, START_REF_PREFIX } from "./first-day.ts";
 
 /** Everything the rules need, read through each domain's router (no cross-database reads, CODE-4). */
-export async function gatherFacts(rt: Runtime, from: LocalDate, days: number): Promise<HouseFacts> {
+export async function gatherFacts(rt: Runtime, from: LocalDate, days: number, options: { weather?: boolean } = {}): Promise<HouseFacts> {
   const api = rt.system("planner");
   const settings = await api.household.settings();
   const start = startOfLocalDay(addLocalDays(from, -1), rt.timeZone).toISOString();
   const end = startOfLocalDay(addLocalDays(from, days + 1), rt.timeZone).toISOString();
-  const forecast = await forecasts(rt, Array.from({ length: days }, (_, d) => addLocalDays(from, d)), settings.latitude, settings.longitude);
+  // RTN-3: a later week's placing asks for no weather: its forecast isn't out, and asking would only fail.
+  const forecast = options.weather === false ? {} : await forecasts(rt, Array.from({ length: days }, (_, d) => addLocalDays(from, d)), settings.latitude, settings.longitude);
   return {
     timeZone: rt.timeZone,
     latitude: settings.latitude,

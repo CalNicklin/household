@@ -227,6 +227,11 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
     const ids = [...new Set([...input.placed.map((p) => p.routine), ...input.unplaced.map((u) => u.routine)])];
     if (ids.length === 0) return { sessions: [], clashed: false };
     if (weekdayOf(input.week) !== Weekday.mon) forbid("RTN-3: a week starts on a Monday");
+    // Only the weeks the next four weeks touch, from this one.
+    const today = localDate(ctx.now, timeZone);
+    // limit: routineDaysAhead
+    const lastWeek = addLocalDays(today, Limits.routineDaysAhead.value - 1);
+    if (input.week < addLocalDays(today, -6) || input.week > lastWeek) forbid("RTN-3: a week within the next four weeks");
     const routines = await db.select().from(schema.routines).where(inArray(schema.routines.id, ids));
     if (routines.length !== ids.length || routines.some((r) => r.status !== RoutineStatus.active)) forbid("RTN-3: only a saved routine has sessions");
     if (owner !== null && routines.some((r) => r.owner !== owner)) forbid("PRV-1: a job can only place its own person's routines");
@@ -577,7 +582,7 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
       .output(zPlaceSessionsOutput)
       .mutation(async ({ ctx, input }) => placeSessions(ctx, input, null)),
 
-    /** RTN-3: this week's sessions of routines a person just saved, placed by the job answering them. */
+    /** RTN-3: the next four weeks' sessions of routines a person just saved, placed by the job answering them. */
     placeOwnSessions: actorProcedure
       .input(zPlaceSessionsInput)
       .output(zPlaceSessionsOutput)
