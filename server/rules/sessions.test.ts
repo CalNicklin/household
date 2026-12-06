@@ -196,7 +196,7 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     ]);
   });
 
-  test("[RTN-3] a session with no room this week isn't placed, and the reply says so once", () => {
+  test("[RTN-3][MOM-9] a session with no room this week isn't placed, and the reply says so once, in one sentence however many routines", () => {
     // Tom is away from Monday to Friday evening: only the weekend is free.
     const away = facts({ events: [event("Conference", at(MON, 0), at("2026-11-06", 23, 59), ["tom"])] });
     const gaps = allowedSessionGaps(away, routine(), QUIET, WEEK, at(MON, 5, 30), []);
@@ -207,7 +207,7 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     expect(placedWords([{ routine: routine(), placed: [], missing: 3 }], MON, TZ)).toBe("No room for it this week, so it isn't on.");
     const guitar = routine({ id: "r2", title: "Guitar" });
     expect(placedWords([{ routine: routine(), placed: chosen, missing }, { routine: guitar, placed: chosen.slice(0, 1), missing: 2 }], "2026-11-06", TZ)).toBe(
-      "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room for Bike ride a third time this week, so it isn't on. No room for Guitar a second and third time this week, so they aren't on.",
+      "Placed in your free time: Bike ride tomorrow at 10:00 and Sunday at 10:00; Guitar tomorrow at 10:00. No room this week for Bike ride a third time and Guitar a second and third time, so those aren't on.",
     );
   });
 

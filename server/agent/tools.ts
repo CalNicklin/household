@@ -423,14 +423,16 @@ export function houseTools(scope: JobScope) {
         const kept = changeFromWords(current, parts);
         const updated = Object.keys(kept.parts).length === 0 ? current : await api.backlog.setRoutine({ id: current.id, ...kept.parts, sourceMessage: scope.messageId });
         changed.push({ routine: c.routine, title: updated.title, readBack: routineWords(updated), notes: kept.notes });
-        said.push(`Changed: ${updated.title}, ${routineWords(updated)}.`);
+        said.push(`${updated.title}, ${routineWords(updated)}`);
       }
-      if (unknown.length === 0) return { changed, say: `${said.join(" ")} ${saveOrChange(waiting.length)}` };
+      // MOM-9: one sentence for every change, so the question after it is never cut from the reply.
+      const done = `Changed: ${said.join("; ")}.`;
+      if (unknown.length === 0) return { changed, say: `${done} ${saveOrChange(waiting.length)}` };
       const which = routineTitles(waiting).replace(/ and ([^,]*)$/, " or $1");
       return {
         changed,
         error: `No routine numbered ${unknown.map((c) => c.routine).join(", ")} is waiting, so that change wasn't made. Waiting: ${numbered(waiting)}. Ask which one they meant.`,
-        say: said.length === 0 ? `Which one? ${which}.` : `${said.join(" ")} Which one did you mean for the other change? ${which}.`,
+        say: said.length === 0 ? `Which one? ${which}.` : `${done} Which one did you mean for the other change? ${which}.`,
       };
     }),
   });

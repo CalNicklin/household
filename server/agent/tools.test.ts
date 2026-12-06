@@ -149,7 +149,7 @@ describe("RTN-1 through the real tools, with the parts a model reads from Cal's 
         { routine: 2, title: "MTB", readBack: "twice a week, 1 h 30 min" },
         { routine: 3, title: "Working in", readBack: "every day, 30 min" },
       ],
-      say: "Changed: Workout, 3 times a week, 40 min. Changed: MTB, twice a week, 1 h 30 min. Changed: Working in, every day, 30 min. Shall I save them, or is there anything to change?",
+      say: "Changed: Workout, 3 times a week, 40 min; MTB, twice a week, 1 h 30 min; Working in, every day, 30 min. Shall I save them, or is there anything to change?",
     });
 
     // Days off: the other five days, still twice a week.

@@ -92,7 +92,7 @@ test("[RTN-1][RTN-3] a photo of a training plan, then three changes in one messa
 
   await say(page, "Workout takes about 40 mins. MTB should be about 1.5hrs 2 x per week. Working in is everyday.");
   await expect(
-    page.getByText("Changed: Workout, 3 times a week, 40 min. Changed: MTB, twice a week, 1 h 30 min. Changed: Working in, every day, 30 min. Shall I save them, or is there anything to change?"),
+    page.getByText("Changed: Workout, 3 times a week, 40 min; MTB, twice a week, 1 h 30 min; Working in, every day, 30 min. Shall I save them, or is there anything to change?"),
   ).toBeVisible();
 
   await say(page, "I can’t do MTB on tue or Thursdays");
