@@ -118,13 +118,16 @@ describe("GT-21/23, PRV-8: only a sitter-role contact may be messaged", () => {
   });
 });
 
-describe("GT-5 / GT-22: a name the house doesn't know is asked about, never added as a guess", () => {
-  test("[GT-5][GT-22] adding a contact by name alone adds no one and asks who they are; with a role it adds them", async () => {
+describe("GT-22: a name the house doesn't know is asked about, never added as a guess", () => {
+  test("[GT-22] adding a contact by name alone (or with no free days) adds no one and asks who they are; with a role it adds them", async () => {
     const { call } = await agentTools(h.rt, "priya", { job: "job-unknown", message: "msg-unknown" });
     const alone = await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara" }] });
     expect(alone.done).toEqual([]);
-    expect(alone.say).toBe("I don't know who Zara is yet, so I haven't added them.");
+    expect(alone.say).toBe("I don't know who Zara is yet, so I haven't added them. Is Zara a babysitter (and which days are they usually free), or someone else?");
     expect(alone.asked).toBe("Is Zara a babysitter (and which days are they usually free), or someone else?");
+    expect(await byName("Zara")).toBeUndefined();
+    // No free days is nothing said either.
+    expect((await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara", attrs: { freeDays: [] } }] })).done).toEqual([]);
     expect(await byName("Zara")).toBeUndefined();
     // One said with a role is added beside one that wasn't; the ask names only the unknown one.
     const mixed = await call("add", { kind: HandlerKind.contact, items: [{ text: "Zara" }, { text: "Ola", attrs: { role: ContactRole.sitter } }] });

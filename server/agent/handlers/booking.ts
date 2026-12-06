@@ -29,7 +29,7 @@ export const bookingHandler: Handler = {
   kind: HandlerKind.booking,
   section: "Bookings",
   accepts: [WhoKind.contact],
-  describe: { schedule: "a contact booked for a day ('Hannah's doing Thursday', 'Jess is babysitting tomorrow'): who is the contact's number In view, when.on the day." },
+  describe: { schedule: "a contact booked for a day ('Marta's got Friday', 'Jess is babysitting tomorrow'): who is the contact's number In view, when.on the day." },
   examples: { schedule: [{ kind: HandlerKind.booking, who: [3], when: { on: "thu" } }] },
   async inView(ctx) {
     const all = await ctx.scope.rt.system("job").household.bookings({});
