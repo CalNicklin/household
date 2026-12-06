@@ -39,7 +39,7 @@ import { parseOrder } from "../rules/orders.ts";
 import { reminderFor, retimeFromWords, whenFromWords } from "../rules/remind.ts";
 import { changeFromWords, routineFromWords, routinesWords, routineTitles, routineWords, waitingSince } from "../rules/routine.ts";
 import { guessTags } from "../rules/tags.ts";
-import { dayIn, daysIn } from "../rules/when.ts";
+import { dayIn, daysIn } from "../rules/day-words.ts";
 import { addLocalDays, atLocal, clock, localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
 import { cancelReminder, changeReminder, goneSay, isClosed, openListWords, remindersInView } from "./reminders.ts";
 import { respond, subjectFor } from "./respond.ts";

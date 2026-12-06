@@ -6,7 +6,7 @@
 import type { BacklogItem, LocalDate } from "@household/contracts";
 import { addLocalDays, atLocal, isRealDate, localDate, startOfLocalDay } from "../time.ts";
 import { clockIn, PART_OF_DAY } from "./remind.ts";
-import { dayIn, daysIn } from "./when.ts";
+import { dayIn, daysIn } from "./day-words.ts";
 
 /**
  * The instant it is needed by. `words` are the item's own ("by Friday lunchtime", "ahead of the
