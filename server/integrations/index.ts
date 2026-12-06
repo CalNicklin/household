@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { TranscriptionModel } from "ai";
+import { CalendarOwnerKind } from "@household/contracts";
 import { z } from "zod";
 import {
   InMemoryEpisodicMemory,
@@ -30,9 +31,13 @@ const zGoogleCredentials = z.union([
 
 export function googleTokenFromFile(file: string, clock: Clock): () => Promise<string> {
   let provider: (() => Promise<string>) | null = null;
+  /** When the file was last changed, as read: a newer copy (a re-connect with more scopes, RTN-4) is read again. */
+  let readAt = -1;
   const fromFile = async (): Promise<string> => {
-    if (provider === null) {
+    const changedAt = (await stat(file)).mtimeMs;
+    if (provider === null || changedAt !== readAt) {
       const creds = zGoogleCredentials.parse(JSON.parse(await readFile(file, "utf8")));
+      readAt = changedAt;
       if ("access_token" in creds) {
         const token = creds.access_token;
         provider = async () => token;
@@ -109,7 +114,8 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
       ...(options.workCalendarIds === undefined ? {} : { workCalendarIds: options.workCalendarIds }),
     });
     calendarPush = new GoogleCalendarPush({ calendarIds: calendars.map((c) => c.calendarId), getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
-    calendarWriter = new GoogleCalendarWriter({ getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
+    // RTN-4 / PRV-1: it may add sessions to a person's own calendar only, never to the shared one.
+    calendarWriter = new GoogleCalendarWriter({ calendarIds: calendars.filter((c) => c.owner !== CalendarOwnerKind.shared).map((c) => c.calendarId), getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
   } else {
     missing.push("calendar");
     const practice = new PracticeCalendar();

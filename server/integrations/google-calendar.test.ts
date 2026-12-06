@@ -200,7 +200,10 @@ describe("Google Calendar source", () => {
   it("[RTN-4][PRV-1] adds a routine session to its owner's calendar as an event marked as the house's, and can do nothing else", async () => {
     const server = await fakeServer((req, res) => json(res, 200, { id: "x" }));
     servers.push(server);
-    const writer = new GoogleCalendarWriter({ getAccessToken: async () => ACCESS, baseUrl: server.url });
+    const writer = new GoogleCalendarWriter({ calendarIds: [TOMS], getAccessToken: async () => ACCESS, baseUrl: server.url });
+    // Never the shared calendar, nor any calendar it wasn't given: refused before Google is asked.
+    await expect(writer.addSession(FAMILY, SESSION_EVENT)).rejects.toThrow(/owner's own calendar/);
+    expect(server.requests).toEqual([]);
     const out = await writer.addSession(TOMS, SESSION_EVENT);
     expect(out).toEqual({ eventId: `hhrs${SESSION.replaceAll("-", "")}` });
     expect(server.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /calendars/tom%40practice.home/events?sendUpdates=none"]);
@@ -221,17 +224,26 @@ describe("Google Calendar source", () => {
 
   it("[RTN-4][PRV-1] adding a session again finds the house's own event and makes no second one; an id taken by anyone else's event is left as it is", async () => {
     let there: unknown = { id: "e", extendedProperties: { private: { household: "routine-session", householdSession: SESSION } } };
-    const server = await fakeServer((req, res) => (req.method === "POST" ? json(res, 409, { error: { code: 409, message: "The requested identifier already exists." } }) : json(res, 200, there)));
+    let gone = 0;
+    const server = await fakeServer((req, res) => (req.method === "POST" ? json(res, 409, { error: { code: 409, message: "The requested identifier already exists." } }) : gone > 0 ? json(res, gone, { error: { code: gone } }) : json(res, 200, there)));
     servers.push(server);
-    const writer = new GoogleCalendarWriter({ getAccessToken: async () => ACCESS, baseUrl: server.url });
+    const writer = new GoogleCalendarWriter({ calendarIds: [TOMS], getAccessToken: async () => ACCESS, baseUrl: server.url });
     expect(await writer.addSession(TOMS, SESSION_EVENT)).toEqual({ eventId: sessionEventId(SESSION) });
+    // The house's own event that its owner deleted: left deleted, and done (not tried again every hour).
+    there = { id: "e", status: "cancelled" };
+    expect(await writer.addSession(TOMS, SESSION_EVENT)).toEqual({ eventId: sessionEventId(SESSION) });
+    for (const status of [404, 410]) {
+      gone = status;
+      expect(await writer.addSession(TOMS, SESSION_EVENT)).toEqual({ eventId: sessionEventId(SESSION) });
+    }
+    gone = 0;
     there = { id: "e", summary: "Dentist" };
     await expect(writer.addSession(TOMS, SESSION_EVENT)).rejects.toThrow(/left as it is/);
     there = { id: "e", extendedProperties: { private: { household: "routine-session", householdSession: "another-session" } } };
     await expect(writer.addSession(TOMS, SESSION_EVENT)).rejects.toThrow(/left as it is/);
     // Only ever the insert and a look at what holds the id: nothing changed or deleted.
     expect(new Set(server.requests.map((r) => r.method))).toEqual(new Set(["POST", "GET"]));
-    expect(server.requests.filter((r) => r.method === "GET").map((r) => r.path)).toEqual(Array.from({ length: 3 }, () => `/calendars/tom%40practice.home/events/${sessionEventId(SESSION)}`));
+    expect(server.requests.filter((r) => r.method === "GET").map((r) => r.path)).toEqual(Array.from({ length: 6 }, () => `/calendars/tom%40practice.home/events/${sessionEventId(SESSION)}`));
   });
 
   it("[RTN-4] a session the house put on a calendar is left out of what the house reads back", async () => {

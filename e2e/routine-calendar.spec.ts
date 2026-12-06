@@ -8,7 +8,7 @@ import { evidence, expect, json, login, reset, test } from "./fixtures.ts";
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
 const TOMS = "tom@practice.home";
-const zMade = z.object({ madeByHouse: z.array(z.object({ title: z.string(), start: z.string(), end: z.string(), madeByHouse: z.literal(true), description: z.string() })) });
+const zMade = z.object({ madeByHouse: z.array(z.object({ title: z.string(), start: z.string(), end: z.string(), madeByHouse: z.literal(true), description: z.string(), session: z.string() })) });
 
 test("[RTN-4] say yes to a routine and its sessions this week go on your own calendar as events the app made, and show on Week", async ({ page, request }) => {
   await reset(request);
@@ -28,6 +28,8 @@ test("[RTN-4] say yes to a routine and its sessions this week go on your own cal
   await expect.poll(async () => (await made(TOMS)).length).toBe(3);
   const events = await made(TOMS);
   expect(events.every((e) => e.title === "Bike rides" && e.madeByHouse && e.description === "Tom's routine · 60 min")).toBe(true);
+  // One event for each of the three sessions, never two for one.
+  expect(new Set(events.map((e) => e.session)).size).toBe(3);
   expect(await made("priya@practice.home")).toEqual([]);
   expect(await made("family@practice.home")).toEqual([]);
 

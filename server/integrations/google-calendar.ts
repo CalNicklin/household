@@ -26,7 +26,7 @@
  * - all-day events start and end at local midnight in the house's time zone.
  * - cancelled events are reported as deleted.
  */
-import { CalendarOwnerKind, type HouseCalendar, HouseEventMark } from "@household/contracts";
+import { CalendarOwnerKind, type HouseCalendar, HouseEventMark, Limits } from "@household/contracts";
 import { z } from "zod";
 import type { CalendarChanges, CalendarPush, CalendarSource, CalendarWriter, Clock, ExternalEvent, SessionEvent } from "../ports.ts";
 import { startOfLocalDay } from "../time.ts";
@@ -236,28 +236,32 @@ export function sessionEventId(session: string): string {
   return `hhrs${hex}`;
 }
 
-const zMadeEvent = z.object({ id: z.string(), extendedProperties: zEvent.shape.extendedProperties });
+const zMadeEvent = z.object({ id: z.string(), status: z.string().optional(), extendedProperties: zEvent.shape.extendedProperties });
 
 /**
  * RTN-4 / PRV-1: adds a routine session to its owner's calendar, marked as the house's (HouseEventMark),
- * and nothing else: it can only insert, and has no method that changes or deletes an event. When the
- * event's id is taken already (a retry after Google made it), the event there is read: if it is the
- * house's for this session, that is the one; if not, it is left exactly as it is and this fails. An
- * event of the house's that its owner deleted is left deleted (RTN-7).
+ * and nothing else: it can only insert, and has no method that changes or deletes an event. It refuses
+ * any calendar but the people's own ones it was given (never the shared one). When the event's id is
+ * taken already (a retry after Google made it), the event there is read: if it is the house's for this
+ * session, that is the one; if it is gone (its owner deleted it), it is left deleted and counted as
+ * done (RTN-7); if it is anything else, it is left exactly as it is and this fails.
  */
 export class GoogleCalendarWriter implements CalendarWriter {
-  readonly #o: { getAccessToken: () => Promise<string>; baseUrl: string; fetch: Fetch };
-  constructor(options: { getAccessToken: () => Promise<string>; baseUrl?: string; fetch?: Fetch }) {
-    this.#o = { getAccessToken: options.getAccessToken, baseUrl: options.baseUrl ?? CALENDAR_API, fetch: options.fetch ?? defaultFetch };
+  readonly #o: { calendarIds: readonly string[]; getAccessToken: () => Promise<string>; baseUrl: string; fetch: Fetch };
+  constructor(options: { calendarIds: readonly string[]; getAccessToken: () => Promise<string>; baseUrl?: string; fetch?: Fetch }) {
+    this.#o = { calendarIds: options.calendarIds, getAccessToken: options.getAccessToken, baseUrl: options.baseUrl ?? CALENDAR_API, fetch: options.fetch ?? defaultFetch };
   }
 
   async addSession(calendarId: string, event: SessionEvent): Promise<{ eventId: string }> {
+    if (!this.#o.calendarIds.includes(calendarId)) throw new Error("RTN-4: a session only goes on its owner's own calendar");
     const eventId = sessionEventId(event.session);
     const events = `${this.#o.baseUrl}/calendars/${encodeURIComponent(calendarId)}/events`;
     const headers = { authorization: `Bearer ${await this.#o.getAccessToken()}`, "content-type": "application/json" };
     const response = await this.#o.fetch(`${events}?sendUpdates=none`, {
       method: "POST",
       headers,
+      // limit: calendarWriteTimeoutMs
+      signal: AbortSignal.timeout(Limits.calendarWriteTimeoutMs.value),
       body: JSON.stringify({
         id: eventId,
         summary: event.title,
@@ -274,9 +278,13 @@ export class GoogleCalendarWriter implements CalendarWriter {
       await expectOk(response, "Google Calendar events.insert");
       return { eventId };
     }
-    const existing = await this.#o.fetch(`${events}/${eventId}`, { method: "GET", headers: { authorization: headers.authorization } });
+    // limit: calendarWriteTimeoutMs
+    const existing = await this.#o.fetch(`${events}/${eventId}`, { method: "GET", headers: { authorization: headers.authorization }, signal: AbortSignal.timeout(Limits.calendarWriteTimeoutMs.value) });
+    // Gone: the house made it (only the house makes ids like this) and its owner deleted it. Left deleted.
+    if (existing.status === 404 || existing.status === 410) return { eventId };
     await expectOk(existing, "Google Calendar events.get");
     const there = zMadeEvent.parse(await existing.json());
+    if (there.status === "cancelled") return { eventId };
     if (!isHouseMade(there) || there.extendedProperties?.private?.[HouseEventMark.sessionKey] !== event.session) throw new IntegrationError("Google Calendar events.insert: the id is taken by an event the house didn't make for this session; it was left as it is", 409);
     return { eventId };
   }

@@ -9,7 +9,7 @@ export type SessionsToCalendars = { written: number; failed: number; noCalendar:
 /**
  * RTN-4: this week's placed routine sessions, each put once on its owner's own calendar as an event the
  * house made (CalendarWriter, which can do nothing else). A session already there, or already over, is
- * left alone. Its owner has no calendar the house reads: it stays on Today and Week only. One that can't
+ * left alone. Its owner has no calendar of their own the house reads, or more than one: it stays on Today and Week only. One that can't
  * be written (Google down, or the calendar's sign-in not yet allowing it) is logged, and the next run
  * (the hourly refresh) tries again; it never stops a plan.
  */
@@ -24,9 +24,12 @@ export async function sessionsToCalendars(rt: Runtime): Promise<SessionsToCalend
   if (due.length === 0) return out;
   const people = await api.household.people();
   for (const s of due) {
-    // A person's own calendar: never the shared one, nor anyone else's.
-    const calendar = rt.ports.calendar.calendars.find((c) => c.owner === s.owner);
+    // A person's own calendar: never the shared one, nor anyone else's. With two (a work one, say),
+    // which is theirs for sessions isn't known: they stay in the app, and the log says why.
+    const own = rt.ports.calendar.calendars.filter((c) => c.owner === s.owner);
+    const calendar = own.length === 1 ? own[0] : undefined;
     if (calendar === undefined) {
+      if (own.length > 1) console.warn(JSON.stringify({ event: "routine-calendar-ambiguous", owner: s.owner, calendars: own.length }));
       out.noCalendar += 1;
       continue;
     }

@@ -195,18 +195,19 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
       );
       await remindersToBacklog(today);
       await placeRoutines();
-      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:morning-plan");
       await plan(jobId, addLocalDays(today, 1), totals, "timer:morning-plan");
       await dispatchDue(jobId, today);
+      // RTN-4: after the plan and its messages, so a slow Google never holds them up.
+      await sessionsToCalendar();
       break;
     }
     case TimerKind.hourlyRefresh:
       await remindersToBacklog(today);
-      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:hourly-refresh");
       await dispatchDue(jobId, today);
       await dispatchReminders(jobId, today);
+      await sessionsToCalendar();
       break;
     case TimerKind.reminders:
       if (await dispatchReminders(jobId, today)) await plan(jobId, today, totals, "timer:reminders");
@@ -215,8 +216,8 @@ export async function runTimer(jobId: string, timer: TimerKind, scheduledFor: st
       // HOU-149: someone looked and today had no plan. Plan today only; rule nudges keep to their own timers.
       // RTN-3: a missed morning timer also missed placing the week's routines, so place them now.
       await placeRoutines();
-      await sessionsToCalendar();
       await plan(jobId, today, totals, "timer:catch-up-plan");
+      await sessionsToCalendar();
       break;
     case TimerKind.bins:
     case TimerKind.deliveries:

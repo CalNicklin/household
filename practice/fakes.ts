@@ -1,4 +1,4 @@
-import type { LocalDate, ProductOption } from "@household/contracts";
+import { CalendarOwnerKind, type LocalDate, type ProductOption } from "@household/contracts";
 import type {
   CalendarChanges,
   CalendarSource,
@@ -87,7 +87,7 @@ export class PracticeCalendar implements CalendarSource, CalendarWriter {
   }
   /** RTN-4: as GoogleCalendarWriter, one event per session, whose id comes from the session's. */
   async addSession(calendarId: string, event: SessionEvent): Promise<{ eventId: string }> {
-    if (!this.calendars.some((c) => c.calendarId === calendarId)) throw new Error(`no practice calendar ${calendarId}`);
+    if (!this.calendars.some((c) => c.calendarId === calendarId && c.owner !== CalendarOwnerKind.shared)) throw new Error("RTN-4: a session only goes on its owner's own calendar");
     const eventId = `hhrs${event.session.replaceAll("-", "")}`;
     const key = `${calendarId}/${eventId}`;
     if (!this.#made.has(key))
