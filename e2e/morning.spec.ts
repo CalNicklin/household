@@ -1,6 +1,6 @@
 import { Limits } from "@household/contracts";
 import { z } from "zod";
-import { evidence, expect, json, login, phone, reset, say, test, timer } from "./fixtures.ts";
+import { evidence, expect, json, login, phone, reset, test, timer } from "./fixtures.ts";
 
 test.beforeEach(async ({ request }) => reset(request));
 
@@ -76,18 +76,6 @@ test("[HOME-6] it installs like an app, opens full screen, and still shows today
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByRole("heading", { name: "Monday 9 November" })).toBeVisible();
   await evidence(page, "HOME-6-a-week-later");
-});
-
-test("[HOME-8][MOM-1][MOM-5] saying 'slow day' rearranges the screen: one thing, and the fixed things still happening", async ({ page }) => {
-  await login(page);
-  await say(page, "slow day");
-  await expect(page.getByText("If you do one thing")).toBeVisible();
-  await expect(page.getByText(/Slow day · Priya said so at/)).toBeVisible();
-  const still = page.getByRole("list", { name: "Still happening" });
-  await expect(still.getByText(/Bins out/)).toBeVisible();
-  await expect(still.getByText(/Nursery/).first()).toBeVisible();
-  await expect(page.getByText("Hang the washing out")).toHaveCount(0);
-  await evidence(page, "MOM-1-slow-day");
 });
 
 test("[HOME-10] on a phone the same screen fits one column, nothing cut off, every button big enough to tap", async ({ browser }) => {

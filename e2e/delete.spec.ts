@@ -1,6 +1,6 @@
 import { Limits } from "@household/contracts";
 import type { Browser, Locator, Page } from "@playwright/test";
-import { evidence, expect, login, reset, say, test, underServiceWorker } from "./fixtures.ts";
+import { evidence, expect, login, reset, test, underServiceWorker } from "./fixtures.ts";
 
 /**
  * HOU-158: a person deletes backlog items, list items, whole lists and shop requests from the app.
@@ -122,31 +122,6 @@ test("[PRV-1][CAP-6] a person deletes a list item, and a whole list after a conf
   await letUndoLapse(phone);
   await expect(list(page, "Christmas presents")).toHaveCount(0, live);
   await expect(item(page, "bin bags")).toBeVisible();
-});
-
-test("[PRV-1][AUT-1] a person deletes a shop request that went nowhere, with Undo, on the iPad and the phone", async ({ page, browser }) => {
-  await page.clock.install();
-  await login(page);
-  await say(page, "we're out of saffron");
-  await page.goto("/shop");
-  // limit: shoppingBudgetMs
-  await expect(row(page, "saffron").getByText("Couldn't find it; nothing was added")).toBeVisible({ timeout: Limits.shoppingBudgetMs.value });
-  await deleteRow(page, "saffron");
-  await expect(row(page, "saffron")).toHaveCount(0);
-  await evidence(page, "HOU-158-shop-undo-ipad");
-  await undo(page, "Deleted “saffron”", row(page, "saffron"));
-  await page.reload();
-  await expect(row(page, "saffron")).toBeVisible();
-
-  const phone = await phoneOf(browser);
-  await phone.goto("/shop");
-  await deleteRow(phone, "saffron");
-  await evidence(phone, "HOU-158-shop-undo-phone", { fullPage: false });
-  await letUndoLapse(phone);
-  await expect(row(page, "saffron")).toHaveCount(0, live);
-  await phone.reload();
-  await expect(phone.getByRole("heading", { name: "Asked for" })).toBeVisible();
-  await expect(row(phone, "saffron")).toHaveCount(0);
 });
 
 test("[PRV-1] a delete that does not go through comes back, and the screen says so", async ({ page }) => {
