@@ -11,6 +11,7 @@ import {
   RoutineSessionStatus,
   RoutineStatus,
   Weekday,
+  WeekdayOrder,
   zBacklogCreateInput,
   zBacklogDoneInput,
   zBacklogItem,
@@ -93,6 +94,7 @@ const toRoutine = (r: typeof schema.routines.$inferSelect): Routine => ({
   timesPerWeek: r.timesPerWeek,
   minutes: r.minutes,
   conditions: r.conditions,
+  days: WeekdayOrder.filter((d) => r.days.includes(d)),
   status: r.status,
   createdVia: r.createdVia,
   sourceMessage: r.sourceMessage,
@@ -450,6 +452,7 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
               timesPerWeek: r.timesPerWeek,
               minutes: r.minutes,
               conditions: [...new Set(r.conditions)],
+              days: [...new Set(r.days)],
               createdVia: input.createdVia,
               sourceMessage: input.sourceMessage,
               position,
@@ -538,9 +541,10 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         if (row?.status !== RoutineStatus.draft) forbid("that routine isn't waiting to be saved");
         const { id, sourceMessage: _asked, ...parts } = input;
         const conditions = parts.conditions === undefined ? {} : { conditions: [...new Set(parts.conditions)] };
+        const days = parts.days === undefined ? {} : { days: [...new Set(parts.days)] };
         const [updated] = await db
           .update(schema.routines)
-          .set({ ...(parts.title === undefined ? {} : { title: parts.title.trim() }), ...(parts.timesPerWeek === undefined ? {} : { timesPerWeek: parts.timesPerWeek }), ...(parts.minutes === undefined ? {} : { minutes: parts.minutes }), ...conditions })
+          .set({ ...(parts.title === undefined ? {} : { title: parts.title.trim() }), ...(parts.timesPerWeek === undefined ? {} : { timesPerWeek: parts.timesPerWeek }), ...(parts.minutes === undefined ? {} : { minutes: parts.minutes }), ...conditions, ...days })
           .where(eq(schema.routines.id, id))
           .returning();
         if (updated === undefined) throw new Error("update failed");

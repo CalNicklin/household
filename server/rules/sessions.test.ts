@@ -1,4 +1,4 @@
-import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section } from "@household/contracts";
+import { type Block, BlockType, type CalendarEvent, Channel, type HourlyForecast, type LocalDate, ModeKind, PersonRole, Placement, Provenance, type Routine, RoutineCondition, RoutineStatus, Section, Weekday } from "@household/contracts";
 import { describe, expect, test } from "vitest";
 import { placedWords, withSessions } from "../planner/sessions.ts";
 import { atLocal, clock, localDate, localHour, weekdayOf } from "../time.ts";
@@ -18,6 +18,7 @@ const routine = (over: Partial<Routine> = {}): Routine => ({
   timesPerWeek: 3,
   minutes: 30,
   conditions: [],
+  days: [],
   status: RoutineStatus.active,
   createdVia: Channel.app,
   sourceMessage: "m1",
@@ -137,6 +138,16 @@ describe("RTN-3: a routine's sessions go only where the rules allow, spread over
     expect(new Set(weekdays.map(day))).toEqual(new Set(["mon", "tue", "wed", "thu", "fri"]));
     const weekends = allowedSessionGaps(facts(), routine({ conditions: [RoutineCondition.weekends] }), QUIET, WEEK, from, []);
     expect(new Set(weekends.map(day))).toEqual(new Set(["sat", "sun"]));
+  });
+
+  test("[RTN-3][RTN-1] only on the days it may go on: 'I can't do MTB on tue or Thursdays' leaves Tuesday and Thursday free", () => {
+    const from = at(MON, 5, 30);
+    const mtb = routine({ title: "MTB", timesPerWeek: 2, minutes: 90, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] });
+    const gaps = allowedSessionGaps(facts(), mtb, QUIET, WEEK, from, []);
+    expect(new Set(gaps.map(day))).toEqual(new Set(["mon", "wed", "fri", "sat", "sun"]));
+    const { chosen } = chooseSessions(gaps, 2, TZ);
+    expect(chosen.map(day).some((d) => d === "tue" || d === "thu")).toBe(false);
+    expect(chosen).toHaveLength(2);
   });
 
   test("[RTN-3] not before now, and never on top of its owner's sessions already placed", () => {

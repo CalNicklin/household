@@ -1,7 +1,7 @@
 /**
  * RTN-3: where a routine's sessions may go in a week. Plain rules (PRO-8): a gap is allowed only in its
  * owner's own free time, never on top of something in their calendar, never on a slow, sick or away
- * day, never in their quiet hours, and only where the routine's conditions hold. Which allowed gaps
+ * day, never in their quiet hours, and only on its days and where the routine's conditions hold. Which allowed gaps
  * are used is a rule too: the week's sessions spread over different days.
  */
 import { type LocalDate, type PersonSettings, type Routine, RoutineCondition, Weekday, WeekdayOrder } from "@household/contracts";
@@ -43,8 +43,11 @@ function checkpoints(start: Date, minutes: number): Date[] {
   return [...points, new Date(start.getTime() + minutes * MINUTE - 1)];
 }
 
-function dayAllowed(facts: HouseFacts, conditions: readonly RoutineCondition[], date: LocalDate, from: Date): boolean {
+function dayAllowed(facts: HouseFacts, routine: Pick<Routine, "conditions" | "days">, date: LocalDate, from: Date): boolean {
   if (modeOn(facts, date, from) !== null) return false;
+  const { conditions, days } = routine;
+  // Only on its own days, when it has any ("not Tuesdays or Thursdays").
+  if (days.length > 0 && !days.includes(weekdayOf(date))) return false;
   const weekend = WEEKEND.has(weekdayOf(date));
   if (conditions.includes(RoutineCondition.weekdays) && weekend) return false;
   return !(conditions.includes(RoutineCondition.weekends) && !weekend);
@@ -67,10 +70,10 @@ function timeAllowed(facts: HouseFacts, routine: Pick<Routine, "owner" | "minute
  * RTN-3 (PRO-8): every time on `dates` a session of `routine` may start, not before `from`, between the
  * start and end of the house's day, and not on top of `taken` (its owner's sessions already placed).
  */
-export function allowedSessionGaps(facts: HouseFacts, routine: Pick<Routine, "owner" | "minutes" | "conditions">, quiet: Quiet, dates: readonly LocalDate[], from: Date, taken: readonly Span[]): SessionSlot[] {
+export function allowedSessionGaps(facts: HouseFacts, routine: Pick<Routine, "owner" | "minutes" | "conditions" | "days">, quiet: Quiet, dates: readonly LocalDate[], from: Date, taken: readonly Span[]): SessionSlot[] {
   const gaps: SessionSlot[] = [];
   for (const date of dates) {
-    if (!dayAllowed(facts, routine.conditions, date, from)) continue;
+    if (!dayAllowed(facts, routine, date, from)) continue;
     for (let m = DAY_START_HOUR * 60; m + routine.minutes <= DAY_END_HOUR * 60; m += STEP_MINUTES) {
       const start = atLocal(date, Math.floor(m / 60), m % 60, facts.timeZone);
       if (start < from || !timeAllowed(facts, routine, quiet, date, start, taken)) continue;

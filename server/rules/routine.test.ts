@@ -1,4 +1,4 @@
-import { RoutineCondition, stepRoutineMinutes as stepMinutes } from "@household/contracts";
+import { RoutineCondition, stepRoutineMinutes as stepMinutes, Weekday } from "@household/contracts";
 import { describe, expect, test } from "vitest";
 import { readChange, readRoutine, routinesWords, routineTitles, routineWords, sessionMinutes, whichRoutine } from "./routine.ts";
 
@@ -7,7 +7,7 @@ const long = (s: string) => readRoutine(s)?.minutes;
 
 describe("RTN-1: a routine read from what someone said or wrote", () => {
   test("[RTN-1] Cal's own words: guitar practice, three times a week, about 30 minutes", () => {
-    expect(readRoutine("guitar practice, three times a week, about 30 minutes")).toEqual({ title: "Guitar practice", timesPerWeek: 3, minutes: 30, conditions: [] });
+    expect(readRoutine("guitar practice, three times a week, about 30 minutes")).toEqual({ title: "Guitar practice", timesPerWeek: 3, minutes: 30, conditions: [], days: [] });
   });
 
   test("[RTN-1] how often: numbers, words, 'x', daily, every other day, named days", () => {
@@ -40,8 +40,8 @@ describe("RTN-1: a routine read from what someone said or wrote", () => {
   });
 
   test("[RTN-1] a condition ruled out is never asked for: not at weekends is weekdays, no evenings is any time", () => {
-    expect(readRoutine("guitar 3 times a week, no weekends")).toEqual({ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [RoutineCondition.weekdays] });
-    expect(readRoutine("swim twice a week, not in the evenings")).toEqual({ title: "Swim", timesPerWeek: 2, minutes: 30, conditions: [] });
+    expect(readRoutine("guitar 3 times a week, no weekends")).toEqual({ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [RoutineCondition.weekdays], days: [] });
+    expect(readRoutine("swim twice a week, not in the evenings")).toEqual({ title: "Swim", timesPerWeek: 2, minutes: 30, conditions: [], days: [] });
     expect(readRoutine("Run 3x a week, not weekends")?.conditions).toEqual([RoutineCondition.weekdays]);
   });
 
@@ -73,20 +73,21 @@ describe("RTN-1: a routine read from what someone said or wrote", () => {
       timesPerWeek: 2,
       minutes: 120,
       conditions: [RoutineCondition.daylight, RoutineCondition.dry],
+      days: [],
     });
     expect(readRoutine("strength training 3 times a week in the evenings")?.conditions).toEqual([RoutineCondition.evenings]);
     expect(readRoutine("run before work, 30 min")?.conditions).toEqual([RoutineCondition.mornings]);
     expect(readRoutine("long ride at weekends")?.conditions).toEqual([RoutineCondition.weekends]);
-    expect(readRoutine("guitar every weekday, 15 minutes")).toEqual({ title: "Guitar", timesPerWeek: 5, minutes: 15, conditions: [RoutineCondition.weekdays] });
+    expect(readRoutine("guitar every weekday, 15 minutes")).toEqual({ title: "Guitar", timesPerWeek: 5, minutes: 15, conditions: [RoutineCondition.weekdays], days: [] });
   });
 
   test("[RTN-1] what the words don't say is once a week, half an hour, any time: shown to fix, never guessed", () => {
-    expect(readRoutine("Get out on my bike")).toEqual({ title: "Bike", timesPerWeek: 1, minutes: 30, conditions: [] });
-    expect(readRoutine("play guitar")).toEqual({ title: "Play guitar", timesPerWeek: 1, minutes: 30, conditions: [] });
+    expect(readRoutine("Get out on my bike")).toEqual({ title: "Bike", timesPerWeek: 1, minutes: 30, conditions: [], days: [] });
+    expect(readRoutine("play guitar")).toEqual({ title: "Play guitar", timesPerWeek: 1, minutes: 30, conditions: [], days: [] });
   });
 
   test("[RTN-1] a line from a written plan keeps its name; a phrase with no name is not a routine", () => {
-    expect(readRoutine("Intervals - 40 min - Wednesday")).toEqual({ title: "Intervals", timesPerWeek: 1, minutes: 40, conditions: [] });
+    expect(readRoutine("Intervals - 40 min - Wednesday")).toEqual({ title: "Intervals", timesPerWeek: 1, minutes: 40, conditions: [], days: [Weekday.wed] });
     expect(readRoutine("Run 5k 3x a week")?.title).toBe("Run 5k");
     expect(readRoutine("three times a week, 30 minutes")).toBeNull();
     expect(readRoutine("   ")).toBeNull();
@@ -101,7 +102,7 @@ describe("RTN-1: a routine read from what someone said or wrote", () => {
 });
 
 describe("RTN-1: a change said in the chat, to a routine waiting to be saved", () => {
-  const none = { conditions: [] };
+  const none = { timesPerWeek: 1, conditions: [], days: [] };
   test("[RTN-1] how often and how long", () => {
     expect(readChange("make it four times a week", none)).toEqual({ timesPerWeek: 4 });
     expect(readChange("twice a week is enough", none)).toEqual({ timesPerWeek: 2 });
@@ -110,11 +111,11 @@ describe("RTN-1: a change said in the chat, to a routine waiting to be saved", (
   });
 
   test("[RTN-1] conditions: added, only, taken off, or any time", () => {
-    expect(readChange("evenings please", { conditions: [RoutineCondition.dry] })).toEqual({ conditions: [RoutineCondition.dry, RoutineCondition.evenings] });
-    expect(readChange("evenings only", { conditions: [RoutineCondition.dry] })).toEqual({ conditions: [RoutineCondition.evenings] });
-    expect(readChange("not at weekends", { conditions: [RoutineCondition.weekends, RoutineCondition.daylight] })).toEqual({ conditions: [RoutineCondition.daylight] });
-    expect(readChange("doesn't need to be dry", { conditions: [RoutineCondition.dry] })).toEqual({ conditions: [] });
-    expect(readChange("any time is fine", { conditions: [RoutineCondition.evenings] })).toEqual({ conditions: [] });
+    expect(readChange("evenings please", { ...none, conditions: [RoutineCondition.dry] })).toEqual({ conditions: [RoutineCondition.dry, RoutineCondition.evenings] });
+    expect(readChange("evenings only", { ...none, conditions: [RoutineCondition.dry] })).toEqual({ conditions: [RoutineCondition.evenings] });
+    expect(readChange("not at weekends", { ...none, conditions: [RoutineCondition.weekends, RoutineCondition.daylight] })).toEqual({ conditions: [RoutineCondition.daylight] });
+    expect(readChange("doesn't need to be dry", { ...none, conditions: [RoutineCondition.dry] })).toEqual({ conditions: [] });
+    expect(readChange("any time is fine", { ...none, conditions: [RoutineCondition.evenings] })).toEqual({ conditions: [] });
   });
 
   test("[RTN-1] a new name", () => {
@@ -137,7 +138,71 @@ describe("RTN-1: a change said in the chat, to a routine waiting to be saved", (
 
   test("[RTN-1] read back in words, conditions and all", () => {
     expect(routineWords({ timesPerWeek: 1, minutes: 120, conditions: [RoutineCondition.daylight, RoutineCondition.weekends] })).toBe("once a week, 2 hours, in daylight and weekends");
-    expect(routinesWords([{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [] }, { title: "Stretching", timesPerWeek: 7, minutes: 15, conditions: [] }])).toBe("Guitar, 3 times a week, 30 min; Stretching, every day, 15 min");
+    expect(routinesWords([{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [], days: [] }, { title: "Stretching", timesPerWeek: 7, minutes: 15, conditions: [], days: [] }])).toBe("Guitar, 3 times a week, 30 min; Stretching, every day, 15 min");
     expect(routineTitles([{ title: "Guitar" }, { title: "Bike ride" }, { title: "Stretching" }])).toBe("Guitar, Bike ride and Stretching");
+  });
+});
+
+/**
+ * RTN-1: Cal's own messages from the real house, word for word (dictated, so with "tue", a curly
+ * apostrophe and no full stops where you'd expect them), about a photo of a training plan.
+ */
+describe("RTN-1: real messages, as typed or dictated", () => {
+  const { mon, tue, wed, thu, fri, sat, sun } = Weekday;
+  const mtb = { timesPerWeek: 2, conditions: [], days: [] };
+
+  test("[RTN-1] 'Workout takes about 40 mins': 40 minutes, nothing else", () => {
+    expect(readChange("Workout takes about 40 mins", { ...mtb, timesPerWeek: 3 })).toEqual({ minutes: 40 });
+  });
+
+  test("[RTN-1] 'Mum should be about 1.5hrs 2 x per week': an hour and a half, twice a week (never 4 hours)", () => {
+    expect(readChange("Mum should be about 1.5hrs 2 x per week", { ...mtb, timesPerWeek: 1 })).toEqual({ timesPerWeek: 2, minutes: 90 });
+    expect(readChange("MTB about 1.5 hrs, 2x a week", { ...mtb, timesPerWeek: 1 })).toEqual({ timesPerWeek: 2, minutes: 90 });
+    expect(readRoutine("MTB 1.5hrs 2 x per week")).toEqual({ title: "MTB", timesPerWeek: 2, minutes: 90, conditions: [], days: [] });
+    expect(readChange("2hrs 30 twice a week", mtb)).toEqual({ timesPerWeek: 2, minutes: 150 });
+  });
+
+  test("[RTN-1] 'Working in is everyday': every day", () => {
+    expect(readChange("Working in is everyday", { ...mtb, timesPerWeek: 1 })).toEqual({ timesPerWeek: 7 });
+  });
+
+  test("[RTN-1] 'I can’t do MTB on tue or Thursdays': not on those days, and still twice a week", () => {
+    const rest = [mon, wed, fri, sat, sun];
+    expect(readChange("I can’t do MTB on tue or Thursdays", mtb)).toEqual({ days: rest });
+    expect(readChange("I can't do MTB on tue or Thursdays", mtb)).toEqual({ days: rest });
+    expect(readChange("not on Tuesdays or Thursdays", mtb)).toEqual({ days: rest });
+    expect(readChange("no MTB Tue/Thu", mtb)).toEqual({ days: rest });
+    expect(readChange("I'm busy tues and thurs", mtb)).toEqual({ days: rest });
+    expect(readChange("can't ride Thursday's or Tuesday's", mtb)).toEqual({ days: rest });
+    // A day already ruled out stays out; ruling out another leaves the rest.
+    expect(readChange("not Saturdays either", { ...mtb, days: rest })).toEqual({ days: [mon, wed, fri, sun] });
+    // At weekends only, "can't do Sundays" leaves Saturday, and once a week.
+    expect(readChange("can't do Sundays", { ...mtb, conditions: [RoutineCondition.weekends] })).toEqual({ timesPerWeek: 1, conditions: [], days: [sat] });
+  });
+
+  test("[RTN-1] days asked for: each one a session, or a choice when said with 'or'", () => {
+    expect(readChange("make it Tuesdays and Thursdays", { ...mtb, timesPerWeek: 1 })).toEqual({ timesPerWeek: 2, days: [tue, thu] });
+    expect(readChange("on Mon, Wed and Fri", mtb)).toEqual({ timesPerWeek: 3, days: [mon, wed, fri] });
+    expect(readChange("Saturday or Sunday", { ...mtb, timesPerWeek: 1 })).toEqual({ conditions: [RoutineCondition.weekends] });
+    expect(readChange("Monday to Friday", mtb)).toEqual({ conditions: [RoutineCondition.weekdays] });
+    expect(readChange("Tue to Thu", mtb)).toEqual({ days: [tue, wed, thu] });
+    expect(readChange("any day is fine", { ...mtb, days: [mon, wed] })).toEqual({ days: [] });
+  });
+
+  test("[RTN-1] days in a new routine, and words that only look like days", () => {
+    expect(readRoutine("MTB 2x a week, not Tue or Thu")).toEqual({ title: "MTB", timesPerWeek: 2, minutes: 30, conditions: [], days: [mon, wed, fri, sat, sun] });
+    expect(readRoutine("bike rides on Tuesdays and Thursdays")).toEqual({ title: "Bike rides", timesPerWeek: 2, minutes: 30, conditions: [], days: [tue, thu] });
+    expect(readRoutine("long ride Saturday or Sunday, 3 hours")).toEqual({ title: "Long ride", timesPerWeek: 1, minutes: 180, conditions: [RoutineCondition.weekends], days: [] });
+    expect(readRoutine("Run every Mon, Wed, Fri 40 mins")).toEqual({ title: "Run", timesPerWeek: 3, minutes: 40, conditions: [], days: [mon, wed, fri] });
+    expect(readRoutine("walk in the sun")).toEqual({ title: "Walk in the sun", timesPerWeek: 1, minutes: 30, conditions: [], days: [] });
+    expect(readRoutine("Fingerboard")).toEqual({ title: "Fingerboard", timesPerWeek: 1, minutes: 30, conditions: [], days: [] });
+    // Three a week on two days can't be: one a day at most.
+    expect(readRoutine("gym 3 times a week on Mondays and Fridays")?.timesPerWeek).toBe(2);
+  });
+
+  test("[RTN-1] read back with its days, so the house can say what it understood", () => {
+    expect(routineWords({ timesPerWeek: 2, minutes: 90, conditions: [], days: [mon, wed, fri, sat, sun] })).toBe("twice a week, 1 h 30 min, not Tuesdays or Thursdays");
+    expect(routineWords({ timesPerWeek: 2, minutes: 30, conditions: [], days: [tue, thu] })).toBe("twice a week, 30 min, Tuesdays and Thursdays");
+    expect(routineWords({ timesPerWeek: 1, minutes: 30, conditions: [], days: [tue, thu] })).toBe("once a week, 30 min, Tuesdays or Thursdays");
   });
 });

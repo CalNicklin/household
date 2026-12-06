@@ -1,4 +1,4 @@
-import { BacklogStatus, BacklogTag, Channel, ReminderStatus, RoutineCondition, RoutineSessionStatus, RoutineStatus } from "@household/contracts";
+import { BacklogStatus, BacklogTag, Channel, ReminderStatus, RoutineCondition, RoutineSessionStatus, RoutineStatus, Weekday } from "@household/contracts";
 import { relations } from "drizzle-orm";
 import { boolean, date, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
@@ -67,6 +67,8 @@ export const routines = pgTable(
     timesPerWeek: integer("times_per_week").notNull(),
     minutes: integer("minutes").notNull(),
     conditions: text("conditions", { enum: values(RoutineCondition) }).array().notNull().default([]),
+    /** The days of the week it may go on; empty is any day. */
+    days: text("days", { enum: values(Weekday) }).array().notNull().default([]),
     status: text("status", { enum: values(RoutineStatus) }).notNull().default(RoutineStatus.draft),
     createdVia: text("created_via", { enum: values(Channel) }).notNull(),
     sourceMessage: text("source_message").notNull(),

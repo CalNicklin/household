@@ -167,7 +167,7 @@ const ROUTINE_LEAD = /^(?:please\s+|can you\s+|could you\s+)*(?:schedule|plan|fi
 const ROUTINE_YES = /^(?:yes|yep|yeah|yup|sure|ok(?:ay)?|save(?: (?:it|them|those|that))?|go (?:for it|ahead)|looks (?:good|right)|sounds (?:good|right)|that'?s (?:right|good|it|fine|perfect)|perfect|great)\b/i;
 const ROUTINE_NO = /^(?:no(?:pe)?|not these|not those|forget (?:it|them|that)|cancel(?: (?:it|them|that))?|don'?t (?:save|bother))\b/i;
 const ROUTINE_CHANGE =
-  /\b(?:make|change|set|call it|rename|name it|only|instead|not|no|doesn'?t|times a week|x a week|minutes?|mins?|hours?|weekends?|evenings?|mornings?|weekdays?|daylight|dry|every day|daily|twice|once|any ?time)\b/i;
+  /\b(?:make|change|set|call it|rename|name it|only|instead|not|no|doesn'?t|can'?t|can’t|cannot|busy|times a week|x (?:a|per) week|minutes?|mins?|hours?|hrs?|weekends?|evenings?|mornings?|weekdays?|daylight|dry|every ?day|daily|twice|once|any ?time|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?(?:'?s)?)\b/i;
 
 /** RTN-1: each routine's phrase, from the message or the photo's lines. */
 function routinePhrases(text: string, photo: string | null): string[] {
@@ -193,7 +193,7 @@ function routinePhrases(text: string, photo: string | null): string[] {
  * is a new ask. With nothing waiting, a yes or a change to "it" goes to the tool, which says so. Before
  * reminders and captures, so "schedule guitar three times a week" is never a capture.
  */
-function routineCall(prompt: string, text: string, photo: string | null): Call | null {
+function routineCall(prompt: string, text: string, photo: string | null): Call[] | null {
   if (photo === null) {
     const waiting = field(prompt, "Routines waiting to save") !== null;
     const answer = waiting ? answerToWaiting(text) : nothingWaiting(text);
@@ -202,22 +202,28 @@ function routineCall(prompt: string, text: string, photo: string | null): Call |
   // "change my daily reminder to 8" is about a reminder, not a routine.
   if (/^(?:please\s+)?(?:can you\s+)?remind\b|\breminders?\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
   const routines = routinePhrases(text, photo);
-  return routines.length > 0 ? { tool: "schedule_routines", input: { routines } } : null;
+  return routines.length > 0 ? [{ tool: "schedule_routines", input: { routines } }] : null;
 }
 
-function answerToWaiting(text: string): Call | null {
+function answerToWaiting(text: string): Call[] | null {
   if (/^(?:please\s+)?(?:can you\s+)?schedule\b/i.test(text)) return null;
   // "yes, but evenings only" and "no weekends please" are changes: a yes or no is only one with nothing to change after it.
   const after = text.replace(ROUTINE_YES, "").replace(ROUTINE_NO, "");
-  if (after !== text && ROUTINE_CHANGE.test(after)) return { tool: "change_routine", input: { change: text } };
-  if (ROUTINE_YES.test(text)) return { tool: "save_routines", input: {} };
-  if (ROUTINE_NO.test(text)) return { tool: "discard_routines", input: {} };
-  return ROUTINE_CHANGE.test(text) ? { tool: "change_routine", input: { change: text } } : null;
+  if (after !== text && ROUTINE_CHANGE.test(after)) return changes(text);
+  if (ROUTINE_YES.test(text)) return [{ tool: "save_routines", input: {} }];
+  if (ROUTINE_NO.test(text)) return [{ tool: "discard_routines", input: {} }];
+  return ROUTINE_CHANGE.test(text) ? changes(text) : null;
 }
 
-function nothingWaiting(text: string): Call | null {
-  if (/^save (?:it|them|those|that)\b/i.test(text)) return { tool: "save_routines", input: {} };
-  return /^(?:make|change|call) it\b/i.test(text) ? { tool: "change_routine", input: { change: text } } : null;
+/** "Workout takes about 40 mins. MTB should be about 1.5hrs 2 x per week.": one change for each sentence that is one. */
+function changes(text: string): Call[] {
+  const sentences = text.split(/(?<=[.!?])\s+/).filter((p) => ROUTINE_CHANGE.test(p));
+  return (sentences.length > 1 ? sentences : [text]).map((change) => ({ tool: "change_routine", input: { change } }));
+}
+
+function nothingWaiting(text: string): Call[] | null {
+  if (/^save (?:it|them|those|that)\b/i.test(text)) return [{ tool: "save_routines", input: {} }];
+  return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routine", input: { change: text } }] : null;
 }
 
 /** Message text → tool calls. Order matters: the most specific phrasing wins. */
@@ -241,7 +247,7 @@ function practiceIntent(prompt: string, photo: string | null = null): Call[] {
   if (about !== null && /^not (today|now)\b/.test(lower)) return [{ tool: "respond", input: { ref: about, action: "not-today" } }];
 
   const routine = routineCall(prompt, text, photo);
-  if (routine !== null) return [routine];
+  if (routine !== null) return routine;
 
   const changeReminder = reminderChangeCall(text, about);
   if (changeReminder !== null) return [changeReminder];
@@ -274,7 +280,13 @@ function wording(options: LanguageModelV4CallOptions): string {
       if (out.type === "json" && typeof out.value === "object" && out.value !== null && "say" in out.value && typeof out.value.say === "string") says.push(out.value.say);
     }
   }
-  return says.join(" ").trim();
+  // Several changes: the closing question once, at the end.
+  const last = says.at(-1) ?? "";
+  const ending = /[^.!?]*\?$/.exec(last)?.[0].trim() ?? "";
+  return says
+    .map((say, i) => (i < says.length - 1 && ending !== "" ? say.replace(ending, "").trim() : say))
+    .join(" ")
+    .trim();
 }
 
 function decide(options: LanguageModelV4CallOptions): { content: LanguageModelV4Content[]; finishReason: LanguageModelV4FinishReason } {

@@ -360,7 +360,7 @@ export function houseTools(scope: JobScope) {
   const changeRoutine = createTool({
     id: "change_routine",
     description:
-      "Only while 'Routines waiting to save' is shown, when they change something about one of them: 'make guitar four times a week', '45 minutes', 'evenings only', 'not at weekends', 'call it scales'. `change` is their words; `which` is the routine's name if they said one. Never work out the change yourself.",
+      "Only while 'Routines waiting to save' is shown, when they change something about one of them: 'make guitar four times a week', '45 minutes', 'evenings only', 'not at weekends', 'I can't do it on Tuesdays', 'call it scales'. One call for each routine they change: a message changing three routines is three calls. `change` is their words about that one routine, as they said them; `which` is the routine's name as it is listed, if they named it (even misheard, e.g. 'Mum' for 'MTB'). Never work out the change yourself.",
     inputSchema: z.object({ change: z.string().min(1), which: z.string().nullable().optional() }),
     execute: record("change_routine", async (input: { change: string; which?: string | null | undefined }) => {
       if (fromEmail()) return { changed: false, say: "" };

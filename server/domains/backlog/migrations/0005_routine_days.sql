@@ -1,0 +1,1 @@
+ALTER TABLE "routines" ADD COLUMN "days" text[] DEFAULT '{}' NOT NULL;
