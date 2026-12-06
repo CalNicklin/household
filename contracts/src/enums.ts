@@ -283,6 +283,17 @@ export const RoutineSessionStatus = {
 export type RoutineSessionStatus = ValueOf<typeof RoutineSessionStatus>;
 export const zRoutineSessionStatus = z.enum(RoutineSessionStatus);
 
+/**
+ * RTN-4 / PRV-1: how an event the house made on a Google calendar is marked, in the event's private
+ * extended properties: `household: routine-session` and the session's id. Only events with this mark
+ * are the house's own; it never changes or deletes any other.
+ */
+export const HouseEventMark = {
+  key: "household",
+  routineSession: "routine-session",
+  sessionKey: "householdSession",
+} as const;
+
 /** RTN-1: the photo types the app sends and a model can read (the app re-encodes anything else as JPEG). */
 export const PhotoMediaType = {
   jpeg: "image/jpeg",

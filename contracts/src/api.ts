@@ -79,6 +79,8 @@ export type PlaceSessionsInput = z.infer<typeof zPlaceSessionsInput>;
  */
 export const zPlaceSessionsOutput = z.object({ sessions: z.array(zRoutineSession), clashed: z.boolean() });
 export type PlaceSessionsOutput = z.infer<typeof zPlaceSessionsOutput>;
+/** RTN-4: the event the house made for a placed session on its owner's calendar (`calendarId/eventId`). */
+export const zSessionOnCalendarInput = z.object({ session: z.string(), calendarEvent: z.string().min(1) });
 export const zPersonExport = z.record(z.string(), z.unknown());
 
 export const zResolveIdentityInput = z.object({ channel: zChannel, address: z.string() });

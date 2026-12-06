@@ -1,7 +1,8 @@
-import type { LocalDate, ProductOption } from "@household/contracts";
+import { CalendarOwnerKind, type LocalDate, type ProductOption } from "@household/contracts";
 import type {
   CalendarChanges,
   CalendarSource,
+  CalendarWriter,
   Clock,
   EpisodicMemory,
   ExternalEvent,
@@ -12,6 +13,7 @@ import type {
   ObjectStore,
   OutboundButton,
   Ports,
+  SessionEvent,
   ShoppingHelper,
   Transcriber,
   WeatherSource,
@@ -60,13 +62,19 @@ export function practiceCopy(e: PracticeEvent): ExternalEvent {
   };
 }
 
+/** RTN-4: an event the house put on a practice calendar, marked as the house's, as Google would keep it. */
+export type HouseMadeEvent = { calendarId: string; eventId: string; title: string; description: string; start: string; end: string; madeByHouse: true; session: string };
+
 /**
  * Google Calendar stand-in for the practice household's calendars (Priya's, Tom's and the shared
  * one): edits bump a version, `changes` returns what changed on each calendar since its token.
+ * Routine sessions the house adds (RTN-4) are kept apart, as Google's sync leaves them out of what
+ * the house reads (GoogleCalendarSource): they are on Today and Week as the sessions themselves.
  */
-export class PracticeCalendar implements CalendarSource {
+export class PracticeCalendar implements CalendarSource, CalendarWriter {
   readonly calendars = calendars;
   #events = new Map<string, { event: ExternalEvent; version: number; deleted: boolean }>();
+  #made = new Map<string, HouseMadeEvent>();
   #version = 0;
   constructor() {
     this.reset();
@@ -74,7 +82,21 @@ export class PracticeCalendar implements CalendarSource {
   /** HOU-149: no events at all, as a brand-new house's Google Calendar would look before anyone adds one. */
   clear(): void {
     this.#events.clear();
+    this.#made.clear();
     this.#version = 0;
+  }
+  /** RTN-4: as GoogleCalendarWriter, one event per session, whose id comes from the session's. */
+  async addSession(calendarId: string, event: SessionEvent): Promise<{ eventId: string }> {
+    if (!this.calendars.some((c) => c.calendarId === calendarId && c.owner !== CalendarOwnerKind.shared)) throw new Error("RTN-4: a session only goes on its owner's own calendar");
+    const eventId = `hhrs${event.session.replaceAll("-", "")}`;
+    const key = `${calendarId}/${eventId}`;
+    if (!this.#made.has(key))
+      this.#made.set(key, { calendarId, eventId, title: event.title, description: event.detail, start: event.startsAt, end: event.endsAt, madeByHouse: true, session: event.session });
+    return { eventId };
+  }
+  /** RTN-4: the events the house made on `calendarId`, in time order. */
+  madeByHouse(calendarId: string): HouseMadeEvent[] {
+    return [...this.#made.values()].filter((e) => e.calendarId === calendarId).toSorted((a, b) => a.start.localeCompare(b.start));
   }
   reset(): void {
     this.clear();
@@ -222,6 +244,7 @@ export class PracticeTranscriber implements Transcriber {
 export type PracticePorts = Ports & {
   clock: PracticeClock;
   calendar: PracticeCalendar;
+  calendarWriter: PracticeCalendar;
   weather: PracticeWeather;
   messenger: PracticeMessenger;
   objects: MemoryObjectStore;
@@ -230,9 +253,11 @@ export type PracticePorts = Ports & {
 
 export function practicePorts(options: { start?: string; frozen?: boolean; shopping?: ShoppingHelper } = {}): PracticePorts {
   const clock = new PracticeClock(options.start ?? PRACTICE_START, options.frozen ?? false);
+  const practiceCalendar = new PracticeCalendar();
   return {
     clock,
-    calendar: new PracticeCalendar(),
+    calendar: practiceCalendar,
+    calendarWriter: practiceCalendar,
     weather: new PracticeWeather(),
     messenger: new PracticeMessenger(clock),
     objects: new MemoryObjectStore(),

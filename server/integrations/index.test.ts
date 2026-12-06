@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -79,6 +79,32 @@ describe("real ports", () => {
     const real = { PRACTICE: "false", SESSION_SECRET: "s", STORAGE_KEY: "ab".repeat(32), TELEGRAM_WEBHOOK_SECRET: "t", EMAIL_WEBHOOK_SECRET: "e", CALENDAR_WEBHOOK_TOKEN: "c", MCP_TOKEN: "m", HELPER_TOKEN: "h" };
     expect(() => loadEnv(real)).toThrow(/will not run on the practice model/);
     expect(realPorts(loadEnv({ ...real, ...realModel }), clock, options).missing.some((m) => m.startsWith("model"))).toBe(false);
+  });
+
+  it("[RTN-4] a newly copied google.json is read without a restart, even while the old one still works", async () => {
+    const second = randomBytes(12).toString("base64url");
+    const google = await fakeServer((req, res) => json(res, 200, { access_token: new URLSearchParams(req.body.toString()).get("refresh_token") === "new" ? second : ACCESS, expires_in: 3600 }));
+    const dir = mkdtempSync(path.join(tmpdir(), "google-file-"));
+    const file = path.join(dir, "google.json");
+    const write = (refresh: string) => writeFileSync(file, JSON.stringify({ client_id: "c", client_secret: "s", refresh_token: refresh, token_url: `${google.url}/token` }));
+    try {
+      write("old");
+      const get = googleTokenFromFile(file, clock);
+      expect(await get()).toBe(ACCESS);
+      // Re-connected with the events scope: the copy is newer, so it is read, though the old token still works.
+      write("new");
+      utimesSync(file, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+      expect(await get()).toBe(second);
+      // Half copied, or gone for a moment: the credentials in use keep working.
+      writeFileSync(file, "{");
+      utimesSync(file, new Date(Date.now() + 10_000), new Date(Date.now() + 10_000));
+      expect(await get()).toBe(second);
+      rmSync(file);
+      expect(await get()).toBe(second);
+    } finally {
+      await google.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("[HOU-147] after Google refuses the refresh token, a newly copied google.json is read without a restart", async () => {

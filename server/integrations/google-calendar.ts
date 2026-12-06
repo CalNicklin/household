@@ -1,6 +1,8 @@
 /**
- * Google Calendar, read-only (PRV-1). The source asks for the `calendar.readonly` scope and only
- * ever issues GET requests to the Calendar API; nothing here can create, move or delete an event.
+ * Google Calendar, read-only (PRV-1), with one exception. The source only ever issues GET requests to
+ * the Calendar API. The exception is GoogleCalendarWriter (RTN-4): it adds a routine session to its
+ * owner's own calendar as an event marked as the house's, and has no way to change or delete any event.
+ * Events with that mark are left out of what the source reads.
  *
  * HOME-1: the house reads several calendars through one sign-in (Cal's): Cal's own, Chloe's (shared
  * with Cal's account) and the shared one, each named with its owner (GOOGLE_CALENDARS). Each
@@ -24,14 +26,25 @@
  * - all-day events start and end at local midnight in the house's time zone.
  * - cancelled events are reported as deleted.
  */
-import { CalendarOwnerKind, type HouseCalendar } from "@household/contracts";
+import { CalendarOwnerKind, type HouseCalendar, HouseEventMark, Limits } from "@household/contracts";
 import { z } from "zod";
-import type { CalendarChanges, CalendarPush, CalendarSource, Clock, ExternalEvent } from "../ports.ts";
+import type { CalendarChanges, CalendarPush, CalendarSource, CalendarWriter, Clock, ExternalEvent, SessionEvent } from "../ports.ts";
 import { startOfLocalDay } from "../time.ts";
 import { defaultFetch, expectOk, type Fetch, IntegrationError } from "./http.ts";
 
 export const GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+/**
+ * RTN-4: events only (not calendars or their sharing), for putting routine sessions on their owners'
+ * calendars. What the house does with it is in GoogleCalendarWriter, which can only add its own events.
+ */
+export const GOOGLE_CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+/** Everything the house asks Google for: reading the calendars, and adding routine sessions to them. */
+export const GOOGLE_CALENDAR_SCOPES: readonly string[] = [GOOGLE_CALENDAR_SCOPE, GOOGLE_CALENDAR_EVENTS_SCOPE];
 const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
+
+/** RTN-4: the mark on an event the house made: its private extended properties say so, and for which session. */
+const houseMark = (session: string): Record<string, string> => ({ [HouseEventMark.key]: HouseEventMark.routineSession, [HouseEventMark.sessionKey]: session });
+const isHouseMade = (item: Pick<GoogleEvent, "extendedProperties">): boolean => item.extendedProperties?.private?.[HouseEventMark.key] === HouseEventMark.routineSession;
 
 const zDateTime = z.object({ dateTime: z.string().optional(), date: z.string().optional() });
 const zEvent = z.object({
@@ -47,6 +60,7 @@ const zEvent = z.object({
   end: zDateTime.optional(),
   organizer: z.object({ email: z.string().optional() }).optional(),
   attendees: z.array(z.object({ email: z.string().optional(), responseStatus: z.string().optional(), self: z.boolean().optional() })).optional(),
+  extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional(),
 });
 type GoogleEvent = z.infer<typeof zEvent>;
 const zList = z.object({ items: z.array(zEvent).optional(), nextPageToken: z.string().optional(), nextSyncToken: z.string().optional() });
@@ -149,6 +163,8 @@ export class GoogleCalendarSource implements CalendarSource {
       await expectOk(response, "Google Calendar events.list");
       const page = zList.parse(await response.json());
       for (const item of page.items ?? []) {
+        // RTN-4: a routine session the house put here is already on Today and Week as the session itself.
+        if (isHouseMade(item)) continue;
         const event = item.status === "cancelled" ? "gone" : this.toExternal(item, calendar);
         if (event === "gone") deletedExternalIds.push(copyId(calendar.calendarId, item.id));
         else if (event !== null) upserts.push(event);
@@ -209,6 +225,71 @@ export class GoogleCalendarSource implements CalendarSource {
   }
 }
 
+/**
+ * RTN-4: Google's event id for a session. Google takes ids of base32hex characters (0-9, a-v), so a
+ * session's UUID, as hex digits, with a prefix. The same session always gets the same id, so adding
+ * it twice can't make two events.
+ */
+export function sessionEventId(session: string): string {
+  const hex = session.replaceAll("-", "").toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error("RTN-4: a session id is a UUID");
+  return `hhrs${hex}`;
+}
+
+const zMadeEvent = z.object({ id: z.string(), status: z.string().optional(), extendedProperties: zEvent.shape.extendedProperties });
+
+/**
+ * RTN-4 / PRV-1: adds a routine session to its owner's calendar, marked as the house's (HouseEventMark),
+ * and nothing else: it can only insert, and has no method that changes or deletes an event. It refuses
+ * any calendar but the people's own ones it was given (never the shared one). When the event's id is
+ * taken already (a retry after Google made it), the event there is read: if it is the house's for this
+ * session, that is the one; if it is gone (its owner deleted it), it is left deleted and counted as
+ * done (RTN-7); if it is anything else, it is left exactly as it is and this fails.
+ */
+export class GoogleCalendarWriter implements CalendarWriter {
+  readonly #o: { calendarIds: readonly string[]; getAccessToken: () => Promise<string>; baseUrl: string; fetch: Fetch };
+  constructor(options: { calendarIds: readonly string[]; getAccessToken: () => Promise<string>; baseUrl?: string; fetch?: Fetch }) {
+    this.#o = { calendarIds: options.calendarIds, getAccessToken: options.getAccessToken, baseUrl: options.baseUrl ?? CALENDAR_API, fetch: options.fetch ?? defaultFetch };
+  }
+
+  async addSession(calendarId: string, event: SessionEvent): Promise<{ eventId: string }> {
+    if (!this.#o.calendarIds.includes(calendarId)) throw new Error("RTN-4: a session only goes on its owner's own calendar");
+    const eventId = sessionEventId(event.session);
+    const events = `${this.#o.baseUrl}/calendars/${encodeURIComponent(calendarId)}/events`;
+    const headers = { authorization: `Bearer ${await this.#o.getAccessToken()}`, "content-type": "application/json" };
+    const response = await this.#o.fetch(`${events}?sendUpdates=none`, {
+      method: "POST",
+      headers,
+      // limit: calendarWriteTimeoutMs
+      signal: AbortSignal.timeout(Limits.calendarWriteTimeoutMs.value),
+      body: JSON.stringify({
+        id: eventId,
+        summary: event.title,
+        description: `${event.detail}\n\nPut here by the household app: one of this week's routine sessions. The app only ever changes or deletes events it made.`,
+        start: { dateTime: event.startsAt },
+        end: { dateTime: event.endsAt },
+        transparency: "opaque",
+        // RTN-9: a session is never a message, so Google doesn't remind about it either.
+        reminders: { useDefault: false },
+        extendedProperties: { private: houseMark(event.session) },
+      }),
+    });
+    if (response.status !== 409) {
+      await expectOk(response, "Google Calendar events.insert");
+      return { eventId };
+    }
+    // limit: calendarWriteTimeoutMs
+    const existing = await this.#o.fetch(`${events}/${eventId}`, { method: "GET", headers: { authorization: headers.authorization }, signal: AbortSignal.timeout(Limits.calendarWriteTimeoutMs.value) });
+    // Gone: the house made it (only the house makes ids like this) and its owner deleted it. Left deleted.
+    if (existing.status === 404 || existing.status === 410) return { eventId };
+    await expectOk(existing, "Google Calendar events.get");
+    const there = zMadeEvent.parse(await existing.json());
+    if (there.status === "cancelled") return { eventId };
+    if (!isHouseMade(there) || there.extendedProperties?.private?.[HouseEventMark.sessionKey] !== event.session) throw new IntegrationError("Google Calendar events.insert: the id is taken by an event the house didn't make for this session; it was left as it is", 409);
+    return { eventId };
+  }
+}
+
 /** OAuth refresh-token grant, cached until shortly before the access token expires. */
 export function refreshingTokenProvider(options: { clientId: string; clientSecret: string; refreshToken: string; tokenUrl?: string; fetch?: Fetch; clock?: Clock }): () => Promise<string> {
   const doFetch = options.fetch ?? defaultFetch;
@@ -220,6 +301,8 @@ export function refreshingTokenProvider(options: { clientId: string; clientSecre
     const response = await doFetch(options.tokenUrl ?? "https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
+      // limit: googleTokenTimeoutMs
+      signal: AbortSignal.timeout(Limits.googleTokenTimeoutMs.value),
       body: new URLSearchParams({ grant_type: "refresh_token", client_id: options.clientId, client_secret: options.clientSecret, refresh_token: options.refreshToken }).toString(),
     });
     await expectOk(response, "Google OAuth token refresh");

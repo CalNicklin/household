@@ -20,12 +20,26 @@ export type CalendarChanges = {
 
 /**
  * HOME-1: every calendar the house reads (Cal's, Chloe's, the shared one), each with its owner.
- * Read-only by construction: there is no method that writes to a calendar (PRV-1).
+ * Read-only by construction: there is no method that writes to a calendar (PRV-1); the house's own
+ * routine sessions go through CalendarWriter, and are left out of what is read (RTN-4).
  */
 export interface CalendarSource {
   readonly calendars: readonly HouseCalendar[];
   /** What changed on each calendar since its sync token; a calendar with no token is read in full. */
   changes(syncTokens: Readonly<Record<string, string>>): Promise<CalendarChanges>;
+}
+
+/** RTN-4: a placed routine session, as the event the house makes for it. */
+export type SessionEvent = { session: string; title: string; detail: string; startsAt: string; endsAt: string };
+
+/**
+ * RTN-4 / PRV-1: the one way the house writes to a calendar. It adds a placed routine session to its
+ * owner's own calendar as an event marked as made by the house (HouseEventMark), and that is all: there
+ * is no method that changes or deletes an event, so nothing a person made can be touched. Adding the same
+ * session again finds the house's own event and makes no second one.
+ */
+export interface CalendarWriter {
+  addSession(calendarId: string, event: SessionEvent): Promise<{ eventId: string }>;
 }
 
 /**
@@ -90,6 +104,8 @@ export interface Transcriber {
 export type Ports = {
   clock: Clock;
   calendar: CalendarSource;
+  /** RTN-4: puts routine sessions on their owners' calendars (the practice calendar, in practice). */
+  calendarWriter: CalendarWriter;
   /** Only the real Google Calendar has push; the practice calendar is edited through the same webhook path. */
   calendarPush?: CalendarPush;
   weather: WeatherSource;

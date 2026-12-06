@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { TranscriptionModel } from "ai";
+import { CalendarOwnerKind } from "@household/contracts";
 import { z } from "zod";
 import {
   InMemoryEpisodicMemory,
@@ -10,8 +11,8 @@ import {
   PracticeTranscriber,
 } from "../../practice/fakes.ts";
 import { type Env, houseCalendars } from "../env.ts";
-import type { CalendarPush, CalendarSource, Clock, ObjectStore, Ports, ShoppingHelper } from "../ports.ts";
-import { GoogleCalendarPush, GoogleCalendarSource, refreshingTokenProvider } from "./google-calendar.ts";
+import type { CalendarPush, CalendarSource, CalendarWriter, Clock, ObjectStore, Ports, ShoppingHelper } from "../ports.ts";
+import { GoogleCalendarPush, GoogleCalendarSource, GoogleCalendarWriter, refreshingTokenProvider } from "./google-calendar.ts";
 import { HindsightMemory } from "./hindsight-memory.ts";
 import { NoShoppingHelper } from "./shopping-helper.ts";
 import { FsObjectStore, S3ObjectStore } from "./s3-object-store.ts";
@@ -30,9 +31,26 @@ const zGoogleCredentials = z.union([
 
 export function googleTokenFromFile(file: string, clock: Clock): () => Promise<string> {
   let provider: (() => Promise<string>) | null = null;
-  const fromFile = async (): Promise<string> => {
-    if (provider === null) {
+  /** When the file was last changed, as read: a newer copy (a re-connect with more scopes, RTN-4) is read again. */
+  let readAt = -1;
+  /** A newer copy, or null to keep the one in use: one that can't be read yet (half copied, or gone a moment) is tried again next time. */
+  const newer = async (): Promise<z.infer<typeof zGoogleCredentials> | null> => {
+    try {
+      const changedAt = (await stat(file)).mtimeMs;
+      // After a refused token (provider null) the file is always read again, however recently it changed.
+      if (changedAt === readAt && provider !== null) return null;
       const creds = zGoogleCredentials.parse(JSON.parse(await readFile(file, "utf8")));
+      readAt = changedAt;
+      return creds;
+    } catch (error) {
+      if (provider === null) throw error;
+      console.warn(JSON.stringify({ event: "google-credentials-unreadable", error: error instanceof Error ? error.message : String(error) }));
+      return null;
+    }
+  };
+  const fromFile = async (): Promise<string> => {
+    const creds = await newer();
+    if (creds !== null) {
       if ("access_token" in creds) {
         const token = creds.access_token;
         provider = async () => token;
@@ -46,6 +64,7 @@ export function googleTokenFromFile(file: string, clock: Clock): () => Promise<s
         });
       }
     }
+    if (provider === null) throw new Error("no Google credentials");
     return provider();
   };
   return async () => {
@@ -95,6 +114,7 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
 
   let calendar: CalendarSource;
   let calendarPush: CalendarPush | undefined;
+  let calendarWriter: CalendarWriter;
   const calendars = houseCalendars(env);
   if (calendars.length > 0 && env.GOOGLE_ACCESS_TOKEN_FILE !== undefined) {
     const getAccessToken = googleTokenFromFile(env.GOOGLE_ACCESS_TOKEN_FILE, clock);
@@ -108,9 +128,13 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
       ...(options.workCalendarIds === undefined ? {} : { workCalendarIds: options.workCalendarIds }),
     });
     calendarPush = new GoogleCalendarPush({ calendarIds: calendars.map((c) => c.calendarId), getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
+    // RTN-4 / PRV-1: it may add sessions to a person's own calendar only, never to the shared one.
+    calendarWriter = new GoogleCalendarWriter({ calendarIds: calendars.filter((c) => c.owner !== CalendarOwnerKind.shared).map((c) => c.calendarId), getAccessToken, baseUrl: env.GOOGLE_CALENDAR_API });
   } else {
     missing.push("calendar");
-    calendar = new PracticeCalendar();
+    const practice = new PracticeCalendar();
+    calendar = practice;
+    calendarWriter = practice;
   }
 
   let messenger: Ports["messenger"];
@@ -151,7 +175,7 @@ export function realPorts(env: Env, clock: Clock, options: RealPortsOptions): { 
   }
 
   return {
-    ports: { clock, calendar, ...(calendarPush === undefined ? {} : { calendarPush }), weather: new OpenMeteoWeather(), messenger, objects, memory, shopping, transcriber },
+    ports: { clock, calendar, calendarWriter, ...(calendarPush === undefined ? {} : { calendarPush }), weather: new OpenMeteoWeather(), messenger, objects, memory, shopping, transcriber },
     missing,
   };
 }

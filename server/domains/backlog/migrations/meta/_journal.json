@@ -29,6 +29,13 @@
       "when": 1796499076342,
       "tag": "0003_routine_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796543078366,
+      "tag": "0004_session_calendar_event",
+      "breakpoints": true
     }
   ]
 }
