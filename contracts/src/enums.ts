@@ -306,6 +306,11 @@ export const zPhotoMediaType = z.enum(PhotoMediaType);
 /** RTN-1: a routine's name is a name, not a paragraph: what the chat reads back and lists. */
 export const RoutineTitle = { maxChars: 60 } as const;
 /** RTN-1: how often a routine can be asked for: once a week up to every day. */
+/** RTN-1: a person's answer to the routines read back to them: keep them, or not. */
+export const RoutineAnswer = { save: "save", discard: "discard" } as const;
+export type RoutineAnswer = ValueOf<typeof RoutineAnswer>;
+export const zRoutineAnswer = z.enum(RoutineAnswer);
+
 export const RoutineTimesPerWeek = { min: 1, max: 7 } as const;
 /** RTN-1: a session's length, in minutes, and the step it is rounded to. */
 export const RoutineMinutes = { min: 15, max: 240, step: 15 } as const;

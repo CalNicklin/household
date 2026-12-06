@@ -54,7 +54,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect(await said("bike at weekends")).toBe("Changed: Bike, twice a week, 2 hours, dry weather and weekends. Shall I save them, or is there anything to change?");
     expect(await said("guitar 30 minutes")).toBe("Changed: Play guitar, every day, 30 min. Shall I save them, or is there anything to change?");
     expect(await said("looks good")).toBe(
-      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:00; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 12:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
+      "Saved as your routines: Bike and Play guitar. Placed in your free time: Bike Saturday at 10:30; Play guitar today at 18:30, tomorrow at 18:00, Wednesday at 18:30, Thursday at 18:00, Friday at 18:30, Saturday at 10:00 and Sunday at 10:00. No room for Bike a second time this week, so it isn't on.",
     );
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
   });

@@ -12,8 +12,9 @@ import {
   type LanguageModelV4StreamPart,
   type LanguageModelV4Usage,
 } from "@ai-sdk/provider";
-import { Limits, Practice } from "@household/contracts";
+import { Limits, Practice, RoutineAnswer, type RoutineParts } from "@household/contracts";
 import { guessTags } from "../rules/tags.ts";
+import { readChange, readRoutine, whichRoutine } from "./practice-routines.ts";
 
 type Call = { tool: string; input: Record<string, unknown> };
 
@@ -195,35 +196,56 @@ function routinePhrases(text: string, photo: string | null): string[] {
  */
 function routineCall(prompt: string, text: string, photo: string | null): Call[] | null {
   if (photo === null) {
-    const waiting = field(prompt, "Routines waiting to save") !== null;
-    const answer = waiting ? answerToWaiting(text) : nothingWaiting(text);
+    const waiting = field(prompt, "Routines waiting to save");
+    const answer = waiting === null ? nothingWaiting(text) : answerToWaiting(text, waitingParts(waiting));
     if (answer !== null) return answer;
   }
   // "change my daily reminder to 8" is about a reminder, not a routine.
   if (/^(?:please\s+)?(?:can you\s+)?remind\b|\breminders?\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
-  const routines = routinePhrases(text, photo);
-  return routines.length > 0 ? [{ tool: "schedule_routines", input: { routines } }] : null;
+  const routines = routinePhrases(text, photo)
+    .map((phrase) => readRoutine(phrase))
+    .filter((r) => r !== null);
+  return routines.length > 0 ? [{ tool: "draft_routines", input: { routines } }] : null;
 }
 
-function answerToWaiting(text: string): Call[] | null {
+/** "1. Workout: 3 times a week, 30 min; 2. MTB: once a week, 30 min": each waiting routine's parts, by its number. */
+function waitingParts(line: string): RoutineParts[] {
+  return line
+    .split(/;\s*(?=\d+\.\s)/)
+    .map((item) => /^\d+\.\s*([^:]+):\s*(.*)$/.exec(item.trim()))
+    .map((m) => (m === null ? null : readRoutine(m[2] ?? "", m[1] ?? "")))
+    .filter((r) => r !== null);
+}
+
+function answerToWaiting(text: string, waiting: readonly RoutineParts[]): Call[] | null {
   if (/^(?:please\s+)?(?:can you\s+)?schedule\b/i.test(text)) return null;
   // "yes, but evenings only" and "no weekends please" are changes: a yes or no is only one with nothing to change after it.
   const after = text.replace(ROUTINE_YES, "").replace(ROUTINE_NO, "");
-  if (after !== text && ROUTINE_CHANGE.test(after)) return changes(text);
-  if (ROUTINE_YES.test(text)) return [{ tool: "save_routines", input: {} }];
-  if (ROUTINE_NO.test(text)) return [{ tool: "discard_routines", input: {} }];
-  return ROUTINE_CHANGE.test(text) ? changes(text) : null;
+  if (after !== text && ROUTINE_CHANGE.test(after)) return changes(text, waiting);
+  if (ROUTINE_YES.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.save } }];
+  if (ROUTINE_NO.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.discard } }];
+  return ROUTINE_CHANGE.test(text) ? changes(text, waiting) : null;
 }
 
-/** "Workout takes about 40 mins. MTB should be about 1.5hrs 2 x per week.": one change for each sentence that is one. */
-function changes(text: string): Call[] {
+/**
+ * "Workout takes about 40 mins. MTB should be about 1.5hrs 2 x per week.": one change for each sentence
+ * that is one, by the routine it names. When it can't tell, a number past the list's end: the tool
+ * answers a number it doesn't have by asking which one, as it would a real model's wrong number.
+ */
+function changes(text: string, waiting: readonly RoutineParts[]): Call[] {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((p) => ROUTINE_CHANGE.test(p));
-  return (sentences.length > 1 ? sentences : [text]).map((change) => ({ tool: "change_routine", input: { change } }));
+  const entries = (sentences.length > 1 ? sentences : [text]).flatMap((sentence) => {
+    const routine = whichRoutine(sentence, waiting);
+    const change = readChange(sentence, routine ?? { timesPerWeek: 1, conditions: [], days: [] });
+    if (change === null) return [];
+    return [{ routine: routine === null ? waiting.length + 1 : waiting.indexOf(routine) + 1, ...change }];
+  });
+  return entries.length === 0 ? [] : [{ tool: "change_routines", input: { changes: entries } }];
 }
 
 function nothingWaiting(text: string): Call[] | null {
-  if (/^save (?:it|them|those|that)\b/i.test(text)) return [{ tool: "save_routines", input: {} }];
-  return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routine", input: { change: text } }] : null;
+  if (/^save (?:it|them|those|that)\b/i.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.save } }];
+  return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routines", input: { changes: [{ routine: 1, ...readChange(text, { timesPerWeek: 1, conditions: [], days: [] }) }] } }] : null;
 }
 
 /** Message text → tool calls. Order matters: the most specific phrasing wins. */

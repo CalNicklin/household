@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
 import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, RoutineTimesPerWeek, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zShoppingStatus, zTimerKind } from "./enums.ts";
+import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
 
@@ -44,6 +44,53 @@ export const zBacklogDoneInput = z.object({ id: z.string(), sourceMessage: z.str
 /** CAP-10: open reminders with no time from before `today` become backlog items. */
 export const zRemindersToBacklogInput = z.object({ today: z.iso.date() });
 export const zBacklogSetTagsInput = z.object({ id: z.string(), tags: z.array(zBacklogTag) });
+
+/**
+ * RTN-1: one routine as the agent read it from someone's words or a photo of their plan: only the parts
+ * they gave. A part left out is what the house assumes (once a week, half an hour, any time) and says so.
+ * The model fills these; code checks them, keeps them within a session's bounds and places the sessions.
+ */
+export const zRoutineFromWords = z.object({
+  title: z.string().trim().min(1).max(RoutineTitle.maxChars).describe("Its name as they said or wrote it, e.g. 'MTB', 'Guitar practice', 'Working in'."),
+  timesPerWeek: z
+    .number()
+    .int()
+    .min(RoutineTimesPerWeek.min)
+    .max(RoutineTimesPerWeek.max)
+    .optional()
+    .describe("Sessions a week, only if they said how often: 'twice a week', '2 x per week' = 2; 'every day', 'everyday', 'daily' = 7; one named day per session ('Tuesdays and Thursdays') = 2. Leave out if not said."),
+  minutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 60)
+    .optional()
+    .describe("How long one session is, in minutes, only if they said: 'about 40 mins' = 40; '1.5hrs' = 90; 'an hour and a half' = 90; a range takes its longer end. Leave out if not said."),
+  days: z
+    .array(zWeekday)
+    .optional()
+    .describe(
+      "The days of the week it may go on, only if they named days or ruled some out. 'I can't do it on tue or Thursdays' = every other day: mon, wed, fri, sat, sun. 'Saturday or Sunday' = sat, sun. Leave out for any day; [] means any day.",
+    ),
+  conditions: z.array(zRoutineCondition).optional().describe("Only conditions they asked for, from the list: in daylight, dry weather, mornings, evenings, weekdays, weekends. Leave out if none."),
+});
+export type RoutineFromWords = z.infer<typeof zRoutineFromWords>;
+/** RTN-1: the agent's draft_routines input: every routine one message or photo asked for. */
+// limit: routinesPerMessage
+export const zDraftRoutinesInput = z.object({ routines: z.array(zRoutineFromWords).min(1).max(Limits.routinesPerMessage.value) });
+export type DraftRoutinesInput = z.infer<typeof zDraftRoutinesInput>;
+/** RTN-1: one change to a routine waiting to be saved: its number in the waiting list, and only the parts that change, each as it should now be. */
+export const zRoutineChangeFromWords = zRoutineFromWords.partial().extend({
+  routine: z.number().int().min(1).describe("The routine's number in 'Routines waiting to save' (1 for the first). Match the name they used, even misheard or misspelt: 'Mum' for 'MTB'."),
+});
+export type RoutineChangeFromWords = z.infer<typeof zRoutineChangeFromWords>;
+/** RTN-1: the agent's change_routines input: every change one message made, one entry per routine. */
+// limit: routinesPerMessage
+export const zChangeRoutinesInput = z.object({ changes: z.array(zRoutineChangeFromWords).min(1).max(Limits.routinesPerMessage.value) });
+export type ChangeRoutinesInput = z.infer<typeof zChangeRoutinesInput>;
+/** RTN-1: the agent's answer_routines input. */
+export type AnswerRoutinesInput = { answer: z.infer<typeof zRoutineAnswer> };
+export const zAnswerRoutinesInput = z.object({ answer: zRoutineAnswer.describe("save: they said yes ('yes', 'save them', 'looks good'). discard: they said no ('no', 'forget it', 'not these').") });
 
 /** RTN-1: the routines the house understood from one message, kept as drafts until their owner saves them. */
 export const zRoutineDraftInput = z.object({

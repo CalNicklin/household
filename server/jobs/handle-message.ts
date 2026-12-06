@@ -7,7 +7,7 @@ import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
 import { chatHistory, type ChatTurn, notKept, shownInChat } from "../rules/history.ts";
-import { routinesWords, waitingSince } from "../rules/routine.ts";
+import { waitingRoutinesWords, waitingSince } from "../rules/routine.ts";
 import { localDate, longDate, startOfLocalDay } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { modelKeyOf } from "./model-key.ts";
@@ -74,7 +74,7 @@ async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<s
   const all = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
   // A retried job's own drafts aren't waiting for it: it asked for them (the tools agree, RTN-1).
   const waiting = all.filter((r) => r.sourceMessage !== messageId);
-  return waiting.length === 0 ? null : routinesWords(waiting);
+  return waiting.length === 0 ? null : waitingRoutinesWords(waiting);
 }
 
 /**
