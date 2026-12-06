@@ -1,9 +1,10 @@
-import { ActorKind, BlockType, ModeKind, type PlaceSessionsInput, type Routine, RoutineSessionStatus, TimerKind } from "@household/contracts";
+import { ActorKind, BlockType, ConfirmAnswer, HandlerKind, ModeKind, type PlaceSessionsInput, type Routine, RoutineSessionStatus, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { gatherFacts } from "../planner/gather.ts";
 import { placeWeek } from "../planner/sessions.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal, localDate } from "../time.ts";
 import { screenView } from "../views/screen.ts";
 import { weekView } from "../views/week.ts";
@@ -20,8 +21,15 @@ beforeAll(async () => {
 });
 afterAll(async () => h.close());
 
-const replyTo = async (a: { messageId: string }) => (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
-const said = async (text: string, person = "tom") => replyTo(await h.sayAndWait(text, { person }));
+let messages = 0;
+/** Tom asks for a routine (as the model reads it into the schedule tool), then a later message of his says yes: what the house says back. */
+async function saveRoutine(what: string, times: number, minutes: number): Promise<string> {
+  const asked = await agentTools(h.rt, "tom", { message: `rtn3-${++messages}` });
+  await asked.call("schedule", { kind: HandlerKind.routine, what, when: {}, count: { times, per: "week" }, minutes });
+  const yes = await agentTools(h.rt, "tom", { message: `rtn3-${++messages}` });
+  const refs = yes.scope.inView.filter((i) => i.kind === HandlerKind.routine).map((i) => i.n);
+  return (await yes.call("confirm", { refs, answer: ConfirmAnswer.save })).say;
+}
 const sessions = async (week: string) => h.rt.system("t").backlog.routineSessions({ from: week, to: week });
 const tom = () => h.rt.as({ kind: ActorKind.person, person: "tom" });
 let routines: Routine[] = [];
@@ -30,8 +38,7 @@ const onSunday = async () => (await weekView(h.rt, "tom")).days.find((d) => d.da
 
 describe("RTN-3: each week, a routine's sessions are placed in its owner's free time", () => {
   test("[RTN-3] saying yes places this week's sessions at once, and the reply says when", async () => {
-    await said("Schedule bike rides three times a week, about an hour");
-    const reply = await said("yes");
+    const reply = await saveRoutine("Bike rides", 3, 60);
     expect(reply).toMatch(/^Saved as your routine: Bike rides\. Placed in your free time: [^.]+ at \d\d:\d\d, [^.]+ at \d\d:\d\d and [^.]+ at \d\d:\d\d\.$/);
     const placed = (await sessions(MON)).filter((s) => s.status === RoutineSessionStatus.placed);
     expect(placed).toHaveLength(3);
@@ -55,8 +62,7 @@ describe("RTN-3: each week, a routine's sessions are placed in its owner's free 
   });
 
   test("[RTN-3] a second save in the same week places only the new routine, never on top of the first", async () => {
-    await said("schedule guitar practice every day, 30 minutes");
-    expect(await said("yes")).toMatch(/^Saved as your routine: Guitar practice\. Placed in your free time: /);
+    expect(await saveRoutine("Guitar practice", 7, 30)).toMatch(/^Saved as your routine: Guitar practice\. Placed in your free time: /);
     const all = (await sessions(MON)).filter((s) => s.status === RoutineSessionStatus.placed);
     expect(all.filter((s) => s.title === "Bike rides")).toHaveLength(3);
     const clashes = all.flatMap((a) => all.filter((b) => a.id !== b.id && (a.startsAt ?? "") < (b.endsAt ?? "") && (a.endsAt ?? "") > (b.startsAt ?? "")).map((b) => `${a.title} ${a.startsAt} / ${b.title} ${b.startsAt}`));

@@ -1,7 +1,8 @@
-import { ActionKind, ActorKind, BacklogStatus, BlockType, Limits, LiveTopic, Section, TimerKind, zBacklogItem } from "@household/contracts";
+import { ActionKind, ActorKind, BacklogStatus, BacklogTag, BlockType, HandlerKind, Limits, LiveTopic, Section, TimerKind, zBacklogItem } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal } from "../time.ts";
 import { backlogScreen } from "../views/backlog.ts";
 import { screenView } from "../views/screen.ts";
@@ -146,7 +147,9 @@ describe("Morning glance", () => {
   });
 
   test("[CAP-3] guessed tags show as chips; one tap fixes a wrong one", async () => {
-    await h.sayAndWait("ring the dentist about Ivy");
+    // The tags the model guessed from the words, as it gives them to the add tool.
+    const { call } = await agentTools(h.rt, "priya", { message: "cap-3" });
+    await call("add", { kind: HandlerKind.backlog, items: [{ text: "Ring the dentist about Ivy", attrs: { tags: [BacklogTag.quick, BacklogTag.phoneCall, BacklogTag.officeHours] } }] });
     const item = (await h.rt.system("t").backlog.list()).find((i) => i.text === "Ring the dentist about Ivy");
     expect(item?.tags).toEqual(expect.arrayContaining(["phone-call", "office-hours"]));
     expect(item?.confirmedTags).toBe(false);
@@ -163,8 +166,9 @@ describe("Morning glance", () => {
     const { schemas } = await import("../runtime.ts");
     expect(Object.keys(schemas.lists)).toEqual(expect.arrayContaining(["lists", "items"]));
     const topics: string[] = [];
+    const { call, ref } = await agentTools(h.rt, "priya", { message: "cap-6" });
     const unsubscribe = h.rt.bus.subscribe((e) => topics.push(e.topic));
-    await h.sayAndWait("add wrapping paper to the christmas presents list", { person: "priya" });
+    await call("add", { kind: HandlerKind.listItem, to: ref((i) => i.kind === HandlerKind.list && i.line === "Christmas presents"), items: [{ text: "wrapping paper" }] });
     unsubscribe();
     expect(topics).toContain(LiveTopic.lists);
     const seenBy = async (person: string) => (await h.rt.as({ kind: ActorKind.person, person }).lists.list()).find((l) => l.name === "Christmas presents")?.items.map((i) => i.text);

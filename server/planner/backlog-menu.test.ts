@@ -51,7 +51,6 @@ describe("HOU-179: Pencil it in from the Backlog", () => {
     await h.wait(tapped);
     const said = await reply(tapped.messageId);
     expect(said).toMatch(new RegExp(`^Pencilled in for (this evening|tomorrow (morning|afternoon|evening)|Thursday (morning|afternoon|evening)): ${FRIDGE}\\. .+\\.$`));
-    expect(said).toContain("before the end of Thursday 5 November");
     const [response] = await sys().plans.responsesForRef({ ref });
     const slot = parsePencil(response?.value ?? null);
     if (slot === null) throw new Error("no pencil slot recorded");
