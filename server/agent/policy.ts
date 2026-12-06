@@ -10,9 +10,9 @@ import { Capability } from "./handler.ts";
 /** HOU-177 (PRV-1): Done and Not now on a reminder are only ever a person's tap. */
 export const TAP_A_REMINDER = "Nothing was changed: a reminder is done or put off by tapping it. Ask to change its time or cancel it instead.";
 /** RTN-1: a photo's words are never a yes, a no or a change: only the person's own reply is. */
-export const PHOTO_IS_NOT_A_REPLY = "I've read the photo, but it can't answer for you: reply in the chat to save, change or drop what's waiting.";
+const PHOTO_IS_NOT_A_REPLY = "I've read the photo, but it can't answer for you: reply in the chat to save, change or drop what's waiting.";
 /** GT-22: a contact is only ever someone a person told the house about. */
-export const CONTACTS_FROM_PEOPLE = "I can only add or change a contact from what you tell me, never from a photo.";
+const CONTACTS_FROM_PEOPLE = "I can only add or change a contact from what you tell me, never from a photo.";
 
 export type Ask = {
   /** The person the message is from, or null for the house itself. */

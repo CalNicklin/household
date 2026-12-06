@@ -19,7 +19,6 @@ const PART_OF_DAY_TIME: Readonly<Record<PartOfDay, string>> = {
   [PartOfDay.evening]: "19:00",
   [PartOfDay.tonight]: "20:00",
 };
-export const partOfDayTime = (part: PartOfDay) => PART_OF_DAY_TIME[part];
 
 /** GT-3: how far ahead a cron is looked at for its next time; one with none in a year never happens. */
 const CRON_HORIZON_DAYS = 366;
@@ -30,7 +29,7 @@ const CRON_HORIZON_DAYS = 366;
  * 8" is morning, and otherwise the next 7 to 12 o'clock still to come today (in the morning on a later day).
  * null for a time that can't be (13 o'clock pm).
  */
-export function clockTime(said: { hour: number; minute?: number | undefined; meridiem?: Meridiem | undefined }, evening: boolean, morning: boolean, nowTime: string | null): string | null {
+function clockTime(said: { hour: number; minute?: number | undefined; meridiem?: Meridiem | undefined }, evening: boolean, morning: boolean, nowTime: string | null): string | null {
   const hour = said.hour;
   const minute = said.minute ?? 0;
   if (said.meridiem !== undefined) {
@@ -47,7 +46,7 @@ export function clockTime(said: { hour: number; minute?: number | undefined; mer
 }
 
 type Day = NonNullable<When["on"]>;
-export const isWeekday = (day: Day | undefined): day is Weekday => day !== undefined && (Object.values(Weekday) as string[]).includes(day);
+const isWeekday = (day: Day | undefined): day is Weekday => day !== undefined && (Object.values(Weekday) as string[]).includes(day);
 
 /** PRO-2: the day a `Day` means from `from`: today, tomorrow, the next such weekday (that day included), or the date itself. */
 export function dayOf(day: Day | undefined, today: LocalDate, from: LocalDate = today): LocalDate {

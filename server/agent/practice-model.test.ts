@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { practiceModel, setsModeAhead } from "./practice-model.ts";
 
+const zInput = z.object({ kind: z.string().optional(), view: z.string().optional(), refs: z.array(z.number()).optional(), ref: z.number().optional(), changes: z.array(z.object({ ref: z.number() }).loose()).optional() }).loose();
 const zPhrases = z.object({ inView: z.array(z.string()), phrases: z.array(z.object({ text: z.string(), expect: z.array(z.array(z.string())), ahead: z.boolean().optional() })) });
 const { inView, phrases } = zPhrases.parse(JSON.parse(readFileSync(new URL("../../practice/phrases/routing.json", import.meta.url), "utf8")));
 
@@ -16,7 +17,7 @@ for (const line of inView) {
   if (n !== undefined) kinds.set(Number(n), SECTION_KINDS[section] ?? section);
 }
 
-type Input = { kind?: string; view?: string; refs?: number[]; ref?: number; changes?: { ref: number }[] };
+type Input = z.infer<typeof zInput>;
 
 /** GT-19: a call as tool:kind: its own kind, its view, or the kind of the thing its number names In view. */
 function kindOf(tool: string, input: Input): string {
@@ -30,7 +31,7 @@ async function toolsFor(text: string): Promise<{ tools: string[]; inputs: Input[
   const result = await practiceModel("practice-1").doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: prompt }] }] });
   const calls = result.content.flatMap((c) => (c.type === "tool-call" ? [c] : []));
   const say = result.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("");
-  const inputs = calls.map((c) => JSON.parse(c.input) as Input);
+  const inputs: Input[] = calls.map((c) => zInput.parse(JSON.parse(c.input)));
   return { tools: calls.map((c, i) => kindOf(c.toolName, inputs[i] ?? {})), inputs, say };
 }
 

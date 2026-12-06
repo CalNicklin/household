@@ -63,13 +63,6 @@ export async function remindersInView(backlog: ReminderReader, today: LocalDate,
   return seen === null ? listed : [...listed.slice(0, Limits.remindersListed.value - 1), seen];
 }
 
-/** "07:30 Wednesday 4 November: Check BoyBoy's lunchtime nap; …": the open ones, for asking which. */
-export const openListWords = (listed: readonly Reminder[], today: LocalDate) =>
-  listed
-    .filter((r) => !isClosed(r))
-    .map((r) => reminderLine(r, today))
-    .join("; ");
-
 /** Today and tomorrow's screens, and any other day already planned, that showed or will show it: the re-plans. */
 export async function replanFor(scope: Pick<JobScope, "rt" | "api">, dates: readonly LocalDate[]): Promise<Effect[]> {
   const today = localDate(scope.rt.ports.clock.now(), scope.rt.timeZone);

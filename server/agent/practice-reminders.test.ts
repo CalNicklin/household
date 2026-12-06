@@ -10,25 +10,25 @@ describe("QA-9: the practice model reads a reminder's time into the typed fields
   test("[CAP-10] only what was said: a day, a clock time, a part of the day, or minutes from now", () => {
     expect(whenFromPhrase(null, MON)).toEqual({});
     expect(whenFromPhrase("later", MON)).toEqual({});
-    expect(whenFromPhrase("tonight", MON)).toEqual({ day: ReminderDay.today, partOfDay: PartOfDay.tonight });
-    expect(whenFromPhrase("tomorrow morning", MON)).toEqual({ day: ReminderDay.tomorrow, partOfDay: PartOfDay.morning });
-    expect(whenFromPhrase("at 8:30pm", MON)).toEqual({ clock: { hour: 8, minute: 30, meridiem: Meridiem.pm } });
-    expect(whenFromPhrase("on Wednesday at 7:30", MON)).toEqual({ day: WED, clock: { hour: 7, minute: 30 } });
+    expect(whenFromPhrase("tonight", MON)).toEqual({ on: ReminderDay.today, part: PartOfDay.tonight });
+    expect(whenFromPhrase("tomorrow morning", MON)).toEqual({ on: ReminderDay.tomorrow, part: PartOfDay.morning });
+    expect(whenFromPhrase("at 8:30pm", MON)).toEqual({ at: { hour: 8, minute: 30, meridiem: Meridiem.pm } });
+    expect(whenFromPhrase("on Wednesday at 7:30", MON)).toEqual({ on: WED, at: { hour: 7, minute: 30 } });
     expect(whenFromPhrase("in half an hour", MON)).toEqual({ inMinutes: 30 });
     expect(whenFromPhrase("in 2 hours", MON)).toEqual({ inMinutes: 120 });
   });
 
   test("[CAP-10] a day that can't be settled is asked about; a date in digits is a day, never a clock time", () => {
     expect(whenFromPhrase("Wednesday 3 November", MON)).toBeNull();
-    expect(whenFromPhrase("2026-11-04", MON)).toEqual({ day: WED });
-    expect(whenFromPhrase("on 4 Nov 2026", MON)).toEqual({ day: WED });
+    expect(whenFromPhrase("2026-11-04", MON)).toEqual({ on: WED });
+    expect(whenFromPhrase("on 4 Nov 2026", MON)).toEqual({ on: WED });
   });
 
   test("[HOU-174] a change: typed as people type it on a phone; 'later today' takes the time off", () => {
-    expect(changeFromPhrase("730", MON)).toEqual({ clock: { hour: 7, minute: 30 } });
-    expect(changeFromPhrase("Thursday", MON)).toEqual({ day: "2026-11-05" });
-    expect(changeFromPhrase("tomorrow at 8", MON)).toEqual({ day: ReminderDay.tomorrow, clock: { hour: 8, minute: 0 } });
-    expect(changeFromPhrase("later today", MON)).toEqual({ day: ReminderDay.today, noTime: true });
+    expect(changeFromPhrase("730", MON)).toEqual({ at: { hour: 7, minute: 30 } });
+    expect(changeFromPhrase("Thursday", MON)).toEqual({ on: "2026-11-05" });
+    expect(changeFromPhrase("tomorrow at 8", MON)).toEqual({ on: ReminderDay.tomorrow, at: { hour: 8 } });
+    expect(changeFromPhrase("later today", MON)).toEqual({ on: ReminderDay.today, noTime: true });
     expect(changeFromPhrase("earlier", MON)).toEqual({});
   });
 });

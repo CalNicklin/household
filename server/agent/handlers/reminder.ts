@@ -1,11 +1,12 @@
-import { HandlerKind, type Reminder, type When } from "@household/contracts";
-import { remindersListWords } from "../../rules/remind.ts";
+import { HandlerKind, type LocalDate, type Reminder, type When } from "@household/contracts";
+import { CLOSED_WORD, reminderDayWords } from "../../rules/remind.ts";
 import { cronWords } from "../../rules/repeat.ts";
 import { resolveWhen, retime, WhenProblem } from "../../rules/when.ts";
 import { addLocalDays, longDate } from "../../time.ts";
 import { Effects } from "../effects.ts";
 import { type ChangeArgs, type Ctx, type Handler, type InViewItem, nothingDone, type Outcome, WhoKind } from "../handler.ts";
 import { cancelReminder, changeReminder, goneSay, isClosed, remindersInView } from "../reminders.ts";
+import { oneLine } from "../in-view.ts";
 import { claim } from "../scope.ts";
 
 /**
@@ -18,6 +19,14 @@ const ID = "reminder:";
 /** GT-14: a repeating one says so In view, after what it is about. */
 const repeats = (r: Reminder) => (r.cron === null ? "" : ` [repeats ${cronWords(r.cron)}]`);
 const idOf = (item: InViewItem) => item.id.slice(ID.length);
+
+/**
+ * HOU-174 / GT-4: a reminder's In view line: "Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap",
+ * with how often it repeats, and a closed one marked so the house can say what became of it. Its words
+ * are kept to one line, so words someone else wrote can't pass for a mark or the next item.
+ */
+const inViewLine = (r: Reminder, today: LocalDate) =>
+  `${reminderDayWords(r.date, today)} (${r.date})${r.time === null ? "" : ` at ${r.time}`}: ${oneLine(r.text)}${isClosed(r) ? ` (${CLOSED_WORD[r.status]})` : ""}${repeats(r)}`;
 
 /** HOU-174: a later entry for the same reminder wins: its day if it gives one, and its time (clock, part of the day, minutes from now or none) whole. */
 function mergeWhen(earlier: When | undefined, later: When): When {
@@ -137,7 +146,7 @@ export const reminderHandler: Handler = {
   },
   async inView(ctx) {
     const listed = await remindersInView(ctx.scope.rt.system("job").backlog, ctx.today, ctx.scope.about);
-    return listed.map((r) => ({ id: `${ID}${r.id}`, line: `${remindersListWords([r], ctx.today, null).replace(/^1\. /, "")}${repeats(r)}`, about: ctx.scope.about === `${ID}${r.id}` }));
+    return listed.map((r) => ({ id: `${ID}${r.id}`, line: inViewLine(r, ctx.today), about: ctx.scope.about === `${ID}${r.id}` }));
   },
   schedule,
   change,

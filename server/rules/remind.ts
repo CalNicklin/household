@@ -40,34 +40,3 @@ export const CLOSED_WORD: Readonly<Record<Exclude<ReminderStatus, "open">, strin
 /** "today", "tomorrow" or "Wednesday 4 November". */
 export const reminderDayWords = (date: LocalDate, today: LocalDate) => (date === today ? "today" : date === addLocalDays(today, 1) ? "tomorrow" : longDate(date));
 
-/**
- * A reminder's words as the list shows them: on one line, with no ";" (the next item), and brackets for
- * its own parentheses, so words someone else wrote (an email's) can never pass for a new prompt line or
- * the house's own "(cancelled)" and "(About)" marks.
- */
-const listText = (text: string) =>
-  text
-    // Look-alikes ("（About）", "；") first become the characters they look like; invisible ones go.
-    .normalize("NFKC")
-    .replace(/\p{Cf}+/gu, "")
-    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
-    .replace(/;/g, ",")
-    .replace(/\(/g, "[")
-    .replace(/\)/g, "]")
-    .trim();
-
-/**
- * HOU-174: the reminders a change or cancel can name, numbered as the tools take them, for the prompt:
- * "1. Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap; 2. today (2026-11-02): Lock the shed
- * (cancelled)". A closed one is marked, so the house can say what became of it; the one this message is
- * about is marked too. No ";" inside an item, which would read as the next.
- */
-export function remindersListWords(listed: readonly Reminder[], today: LocalDate, about: string | null): string {
-  return listed
-    .map((r, i) => {
-      const state = r.status === ReminderStatus.open ? "" : ` (${CLOSED_WORD[r.status]})`;
-      const mark = about === `reminder:${r.id}` ? " (About)" : "";
-      return `${i + 1}. ${reminderDayWords(r.date, today)} (${r.date})${r.time === null ? "" : ` at ${r.time}`}: ${listText(r.text)}${state}${mark}`;
-    })
-    .join("; ");
-}

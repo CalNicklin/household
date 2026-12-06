@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { ActionKind, AttachmentKind, type Block, BlockType, Channel, TimerKind } from "@household/contracts";
+import { z } from "zod";
 import { afterAll, describe, expect, test } from "vitest";
 import { accept, acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
@@ -36,7 +37,7 @@ const SCREWFIX = {
   text: "Thanks for your order SF-88231. Arriving Thursday 5 November between 8am and 1pm. Someone needs to be in to sign for it. 2x LED bulbs, 1x drill bits",
 };
 
-const routing = JSON.parse(readFileSync(new URL("../../practice/phrases/routing.json", import.meta.url), "utf8")) as { phrases: { text: string; expect: string[][] }[] };
+const routing = z.object({ phrases: z.array(z.object({ text: z.string(), expect: z.array(z.array(z.string())) })) }).parse(JSON.parse(readFileSync(new URL("../../practice/phrases/routing.json", import.meta.url), "utf8")));
 const routed = (tools: readonly string[]) => routing.phrases.filter((p) => p.expect.some((seq) => seq.some((t) => tools.includes(t)))).map((p): Step => ({ say: p.text }));
 
 const SCENES: Scene[] = [
@@ -190,7 +191,7 @@ const SCENES: Scene[] = [
 
 const golden: Record<string, string[]> = (() => {
   try {
-    return JSON.parse(readFileSync(FILE, "utf8")) as Record<string, string[]>;
+    return z.record(z.string(), z.array(z.string())).parse(JSON.parse(readFileSync(FILE, "utf8")));
   } catch {
     return {};
   }
@@ -207,7 +208,7 @@ const at = (date: string, clock: string) => {
 
 async function find(h: TestHousehold, person: string, target: Target): Promise<string> {
   const blocks = (await screenView(h.rt, person, target.date ?? MON)).blocks;
-  const block = blocks.find((b): b is Extract<Block, { ref: string }> => b.type === target.type && "ref" in b && (target.title === undefined || ("title" in b && String(b.title).includes(target.title))));
+  const block = blocks.find((b): b is Extract<Block, { ref: string }> => b.type === target.type && "ref" in b && (target.title === undefined || ("title" in b && b.title.includes(target.title))));
   return block?.ref ?? `missing:${target.type}:${target.title ?? ""}`;
 }
 

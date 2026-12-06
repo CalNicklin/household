@@ -82,7 +82,7 @@ test("[PRO-8][PRO-6][CAP-4] Pencil it in from the Backlog gives the fridge a slo
   await added(page);
 
   await choose(page, "Just added", "Pencil it in");
-  const reply = page.getByText(new RegExp(`^Pencilled in for (this evening|tomorrow (morning|afternoon|evening)|Thursday (morning|afternoon|evening)): ${FRIDGE}\\. .+, and it's before Friday\\.$`));
+  const reply = page.getByText(new RegExp(`^Pencilled in for (this evening|tomorrow (morning|afternoon|evening)|Thursday (morning|afternoon|evening)): ${FRIDGE}\\. .+, and it's before the end of Thursday 5 November\\.$`));
   await expect(reply).toBeVisible();
   await evidence(page, "HOU-179-pencilled-from-backlog");
   const line = ((await reply.textContent()) ?? "").split(":")[0] ?? "";

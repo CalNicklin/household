@@ -18,7 +18,8 @@ const pad = (n: number) => String(n).padStart(2, "0");
 function hhmm(said: string, half: "am" | "pm" | null): { time: string; half: "am" | "pm" | null } | null {
   const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(said.trim());
   if (m?.[1] === undefined) return null;
-  const own = (m[3]?.toLowerCase() ?? null) as "am" | "pm" | null;
+  const marked = m[3]?.toLowerCase();
+  const own = marked === "am" || marked === "pm" ? marked : null;
   const meridiem = own ?? half;
   const hour = Number(m[1]);
   const h24 = meridiem === null ? hour : (hour % 12) + (meridiem === "pm" ? 12 : 0);

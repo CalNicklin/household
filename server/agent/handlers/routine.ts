@@ -16,7 +16,7 @@ const ID = "routine:";
 const NOTHING_WAITING = "There's nothing waiting to be saved. Tell me what you'd like to do regularly and I'll schedule it.";
 
 /** RTN-1: the question that follows what the house understood, or a change to it. */
-export const saveOrChange = (n: number) => `Shall I save ${n === 1 ? "it" : "them"}, or is there anything to change?`;
+const saveOrChange = (n: number) => `Shall I save ${n === 1 ? "it" : "them"}, or is there anything to change?`;
 
 /** RTN-1: this person's routines waiting for a reply, never ones this message asked for (those are read back first). */
 async function waiting(ctx: Pick<Ctx, "scope" | "today" | "tz">): Promise<Routine[]> {

@@ -404,7 +404,10 @@ function bookingCall(text: string, today: string, view: readonly Seen[]): Call[]
 }
 
 const WEEKDAYS: Record<string, Weekday> = { mon: Weekday.mon, tue: Weekday.tue, wed: Weekday.wed, thu: Weekday.thu, fri: Weekday.fri, sat: Weekday.sat, sun: Weekday.sun };
-const freeDaysIn = (text: string): Weekday[] => [...text.toLowerCase().matchAll(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*days?\b/g)].flatMap((m) => (m[1] === undefined || WEEKDAYS[m[1]] === undefined ? [] : [WEEKDAYS[m[1]] as Weekday]));
+const freeDaysIn = (text: string): Weekday[] => [...text.toLowerCase().matchAll(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*days?\b/g)].flatMap((m) => {
+    const day = m[1] === undefined ? undefined : WEEKDAYS[m[1]];
+    return day === undefined ? [] : [day];
+  });
 
 /** GT-22: "Hannah's a babysitter, she's free Tuesdays", "add Jess as a sitter", "Hannah's free Fridays now". */
 function contactCall(text: string, view: readonly Seen[]): Call[] | null {

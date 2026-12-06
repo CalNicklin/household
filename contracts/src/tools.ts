@@ -198,7 +198,11 @@ const items = (attrs: z.ZodType) =>
  * GT-7: the seven tools' inputs, with `kind` and `view` as the enums of the handlers registered for
  * each capability, and `attrs` as the union of those handlers' own schemas (each checked by its handler).
  */
-const kind = (list: readonly string[]) => z.enum(list as [string, ...string[]]);
+const kind = (list: readonly string[]) => {
+  const [first, ...rest] = list;
+  if (first === undefined) throw new Error("a tool needs at least one kind");
+  return z.enum([first, ...rest]);
+};
 
 export function toolInputs(kinds: { add: readonly string[]; schedule: readonly string[]; view: readonly string[] }, attrs: z.ZodType) {
   const change = z.object({

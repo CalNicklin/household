@@ -155,8 +155,8 @@ describe("Morning glance", () => {
     expect(fixed.confirmedTags).toBe(true);
   });
 
-  test("[CAP-2] backlog items have no due date and no priority, only tags for what they need", () => {
-    expect(Object.keys(zBacklogItem.shape).sort()).toEqual(["confirmedTags", "createdAt", "createdBy", "createdVia", "id", "notNowCount", "status", "tags", "text"]);
+  test("[CAP-2] backlog items have no due date and no priority, only tags for what they need and (HOU-178) the moment their words say they're needed by", () => {
+    expect(Object.keys(zBacklogItem.shape).sort()).toEqual(["confirmedTags", "createdAt", "createdBy", "createdVia", "id", "neededBy", "notNowCount", "status", "tags", "text"]);
   });
 
   test("[CAP-6] shopping and simple lists live in the app: what is said adds to them, and both of us see the same list straight away", async () => {
