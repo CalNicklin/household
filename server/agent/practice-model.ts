@@ -13,10 +13,8 @@ import {
   type LanguageModelV4Usage,
 } from "@ai-sdk/provider";
 import { ActAction, ConfirmAnswer, ContactRole, HandlerKind, Limits, ModeKind, Practice, ReminderDay, type RoutineParts, ViewKind, Weekday } from "@household/contracts";
-import { dayIn, daysIn } from "../rules/day-words.ts";
-import { clockWords } from "../rules/remind.ts";
-import { guessTags } from "../rules/tags.ts";
 import { readOrder } from "./practice-orders.ts";
+import { clockWords, dayIn, daysIn, neededByIn, tagsFor } from "./practice-words.ts";
 import { changeFromPhrase, listedReminders, whenFromPhrase, whichListed } from "./practice-reminders.ts";
 import { readChange, readRoutine, whichRoutine } from "./practice-routines.ts";
 
@@ -139,18 +137,6 @@ function cronOf(phrase: string): string | null {
   return `${clock.minute} ${hour} * * ${days === "" ? "*" : days}`;
 }
 
-/** The reminder tools' `when` fields, from what the practice model read. */
-function whenOf(fields: (NonNullable<ReturnType<typeof whenFromPhrase>> & { noTime?: boolean | undefined }) | null): Record<string, unknown> {
-  if (fields === null) return {};
-  return {
-    ...(fields.day === undefined ? {} : { on: fields.day }),
-    ...(fields.clock === undefined ? {} : { at: { hour: fields.clock.hour, ...(fields.clock.minute === 0 ? {} : { minute: fields.clock.minute }), ...(fields.clock.meridiem === undefined ? {} : { meridiem: fields.clock.meridiem }) } }),
-    ...(fields.partOfDay === undefined ? {} : { part: fields.partOfDay }),
-    ...(fields.inMinutes === undefined ? {} : { inMinutes: fields.inMinutes }),
-    ...(fields.noTime === true ? { noTime: true } : {}),
-  };
-}
-
 /** "remind us to discuss Wise Owls tonight" → schedule a reminder, a question, or null. */
 function remindCall(text: string, today: string, view: readonly Seen[]): Call | Ask | null {
   const m = REMIND.exec(text.trim());
@@ -183,7 +169,7 @@ function remindCall(text: string, today: string, view: readonly Seen[]): Call | 
   }
   const fields = whenFromPhrase(when, today);
   if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when ?? ""}".` };
-  return { tool: Tool.schedule, input: { kind: HandlerKind.reminder, what, who, when: whenOf(fields) } };
+  return { tool: Tool.schedule, input: { kind: HandlerKind.reminder, what, who, when: fields ?? {} } };
 }
 
 // HOU-174: "cancel the 9 o'clock BoyBoy reminder", "make the BoyBoy reminder 7:30", "move that reminder to Thursday".
@@ -212,7 +198,7 @@ function reminderChangeCall(text: string, view: readonly Seen[], today: string):
   const fields = changeFromPhrase(when, today);
   if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when}".` };
   if (Object.keys(fields).length === 0) return { say: `What time should it be? I couldn't tell from "${when}".` };
-  return { tool: Tool.change, input: { changes: found.numbers.map((ref) => ({ ref, when: whenOf(fields) })) } };
+  return { tool: Tool.change, input: { changes: found.numbers.map((ref) => ({ ref, when: fields ?? {} })) } };
 }
 
 const WHICH_DAY = { say: "Which day do you mean? Say a day, like Saturday or 7 November." };
@@ -512,7 +498,8 @@ function practiceIntent(prompt: string, photo: string | null = null): Call[] | A
   if (/\bwhat'?s (on )?today\b|\bwho'?s home\b|\bwhat'?s happening\b/.test(lower)) return [{ tool: Tool.look, input: { view: ViewKind.day } }];
 
   const cleaned = cleanCapture(text);
-  return [{ tool: Tool.add, input: { kind: HandlerKind.backlog, items: [{ text: cleaned, tags: guessTags(cleaned) }] } }];
+  const neededBy = neededByIn(cleaned, today);
+  return [{ tool: Tool.add, input: { kind: HandlerKind.backlog, items: [{ text: cleaned, attrs: { tags: tagsFor(cleaned), ...(neededBy === null ? {} : { neededBy }) } }] } }];
 }
 
 /** After tools run: say what they said, in one or two sentences. */

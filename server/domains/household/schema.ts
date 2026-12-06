@@ -1,4 +1,4 @@
-import { BacklogTag, type ContactMetadata, ContactRole, type DeliveryChannel, ModeKind, NurseryEventKind, PersonRole, RuleKind, type RuleSpec, type Urgency, Weekday } from "@household/contracts";
+import { type ContactMetadata, ContactRole, type DeliveryChannel, ModeKind, NurseryEventKind, PersonRole, RuleKind, type RuleSpec, type Urgency, Weekday } from "@household/contracts";
 import { relations } from "drizzle-orm";
 import { boolean, date, doublePrecision, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
@@ -124,13 +124,6 @@ export const wellbeingIdeas = pgTable("wellbeing_ideas", {
   id: id(),
   text: text("text").notNull(),
   createdBy: text("created_by").notNull().references(() => people.id),
-});
-
-/** Tags that the household has taught the tagger by correcting it (CAP-3). */
-export const tagHints = pgTable("tag_hints", {
-  id: id(),
-  word: text("word").notNull(),
-  tag: text("tag", { enum: values(BacklogTag) }).notNull(),
 });
 
 export const peopleRelations = relations(people, ({ many, one }) => ({

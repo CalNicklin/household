@@ -65,14 +65,16 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
   - The only free-text fields are content: `what`, `text`, an item's text and the delivery's `shop` name.
   - `ref`, `to` and `who` are In-view numbers or "me"/"us". A raw id or a name is refused.
   - A test walks every tool's input schema, and every registered `attrs` schema, and fails on any other string field that isn't an enum, an ISO date, HH:MM or a cron.
-- [ ] GT-9 No code reachable from a tool reads meaning from someone's words. The phrase readers move under `server/agent/practice-*`:
-  - `dayIn`/`daysIn` as phrase readers;
-  - `clockWords`;
-  - `parseOrder`;
+- [ ] GT-9 No code in the house reads meaning from someone's words. The model reads them into typed fields; code only checks, stores and acts on those. The phrase readers that the practice model still needs move to `server/agent/practice-*`, and the rest are deleted:
+  - `dayIn`/`daysIn`, `clockWords`, and the tag and deadline readers, to `practice-words.ts`;
+  - `parseOrder`, to `practice-orders.ts`;
   - the old reminder and routine phrase readers;
   - list-name fuzzy matching.
 
-  A Fallow boundary rule fails any import of `server/agent/practice-*` from outside the practice model and its tests. `server/rules/tags.ts` and `server/rules/deadline.ts` stay where they are: they serve the Backlog screen and MCP and read stored item text (CAP-2/3), and no tool calls them. The model sends tags through `add`. Only when it sends none are tags guessed, so the CAP-3 chips are never blank.
+  A Fallow boundary rule fails any import of `server/agent/practice-*` from outside the practice model and its tests.
+  - Tags (CAP-3): a backlog item's tags are its `attrs.tags` on `add`, at least one, always sent by the model. Code never guesses them: an item without them is refused, with what to send. The unused `tag_hints` table goes.
+  - Deadlines (CAP-2, HOU-178): when an item's words say when it's needed by, the model sends `attrs.neededBy` (its last day, and a time on it if said). Code turns that into one instant, stores it on the item as `neededBy` and says it back. The planner, the Backlog screen and Pencil it in read only that instant, never the item's text.
+  - `looksLikeOrder` stays in the email adapter. It is the PRV-3 gate that decides whether an email may be read at all, before any model sees it, so it can't be the model's job.
 - [ ] GT-10 Tools are thin. A tool file:
   - validates its input;
   - resolves the building blocks;
@@ -155,4 +157,4 @@ This checklist was reviewed by Fable (2026-12-06) and revised. Each line names h
 
 ## Not in this work
 
-- CAP-2's "no due-date field" is unchanged. Deadlines are still read from an item's words by `deadline.ts`. Changing that would change the spec, so it needs its own issue if wanted.
+- CAP-2 says items have "no due-date field". Backlog items now keep `neededBy` (GT-9), at the owner's request, so deadlines are read once by the model rather than re-parsed from the text by code. It is never shown, never overdue and never a priority, and it only keeps suggestions before it, so CAP-2's behaviour is unchanged. The wording of the CAP-2 line is for its owner to settle on its issue.

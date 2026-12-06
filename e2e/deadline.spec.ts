@@ -27,7 +27,7 @@ test("[PRO-8][CAP-2] Pencil it in chooses a time before Friday lunchtime and say
   await timer(request, TimerKind.morningPlan, "2026-11-05T05:30:00.000Z");
   await page.goto("/");
   await page.locator(".ds-card").filter({ hasText: FRIDGE }).getByRole("button", { name: "Pencil it in" }).click();
-  const line = page.getByText(new RegExp(`^Pencilled in for (this|tomorrow) (morning|afternoon|evening): ${FRIDGE}\\. .+, and it's before Friday lunchtime\\.$`));
+  const line = page.getByText(new RegExp(`^Pencilled in for (this|tomorrow) (morning|afternoon|evening): ${FRIDGE}\\. .+, and it's before 12:00 Friday 6 November\\.$`));
   await expect(line).toBeVisible();
   await evidence(page, "HOU-178-pencilled-in-with-reason", { fullPage: false });
   const when = ((await line.textContent()) ?? "").split(":")[0] ?? "";

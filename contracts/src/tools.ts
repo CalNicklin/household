@@ -169,10 +169,28 @@ export const zContactAttrs = z.object({
   freeDays: z.array(zWeekday).max(7).optional().describe("A sitter's usual free weekdays, only when they said: 'free Tuesdays and Fridays' = ['tue', 'fri']."),
 });
 
+/**
+ * CAP-2 / CAP-3 / HOU-178: a backlog item's own fields: the tags for what it needs, and the moment it is
+ * needed by when its words say one. The model reads both from the words; code never parses the text.
+ */
+export const zBacklogAttrs = z.object({
+  tags: z
+    .array(zBacklogTag)
+    .min(1)
+    .max(6)
+    .describe("What it needs, from the list: always one of quick (minutes), short (an hour or so) or half-day; then daylight, dry, both-home, no-kids, phone-call, trip-out or office-hours where they apply."),
+  neededBy: zWhen
+    .pick({ on: true, at: true, part: true })
+    .optional()
+    .describe(
+      "Only when its words say when it's needed by: the last day it can still be done on, and a time on that day if they said one. 'by Friday' is { on: 'fri' }; 'by Friday lunchtime' is { on: 'fri', part: 'midday' }; 'before the 12th' is the 11th; 'ahead of the weekend' is { on: 'fri' }. Leave out for 'next Friday' or a day you can't be sure of.",
+    ),
+});
+
 // limit: inView
 const items = (attrs: z.ZodType) =>
   z
-    .array(z.object({ text: zText.describe("The thing, in their words."), tags: z.array(zBacklogTag).max(6).optional().describe("Only for backlog: what it needs."), attrs: attrs.optional() }))
+    .array(z.object({ text: zText.describe("The thing, in their words."), attrs: attrs.optional() }))
     .min(1)
     .max(Limits.inView.value);
 

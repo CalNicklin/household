@@ -6,7 +6,6 @@ import { addLocalDays, atLocal } from "../time.ts";
 import { deliveryFor, inQuietHours } from "./budget.ts";
 import { contextLine, type HouseFacts } from "./day.ts";
 import { arrivalsFor, babysitterFor, binsFor, choresFor, nurseryFor, recipientsHomeAt, washingFor } from "./nudges.ts";
-import { guessTags } from "./tags.ts";
 
 let h: TestHousehold;
 let facts: HouseFacts;
@@ -122,11 +121,6 @@ describe("PRO-8 / QA-7: every reminder is a plain rule with a plain test", () =>
     expect(inQuietHours(settings, at(MON, 6, 59), TZ)).toBe(true);
     expect(inQuietHours(settings, at(MON, 7), TZ)).toBe(false);
     expect(Object.values(NotificationStatus)).toContain("deferred");
-  });
-
-  test("[CAP-3] the app guesses tags from what you wrote", () => {
-    expect(guessTags("Ring the plumber about the tap")).toEqual(["quick", "phone-call", "office-hours"]);
-    expect(guessTags("Paint the shed door")).toEqual(expect.arrayContaining(["half-day", "daylight", "dry"]));
   });
 
   test("[PRV-4] the household knows the kids by first name and nursery days only", () => {

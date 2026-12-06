@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { ActionKind, ActorKind, Channel } from "@household/contracts";
+import { ActionKind, ActorKind, BacklogTag, Channel } from "@household/contracts";
 import { z } from "zod";
 import { practicePorts } from "../practice/fakes.ts";
 import { resetPractice, truncateAndSeed } from "../practice/seed.ts";
@@ -12,7 +12,6 @@ import { jobScope } from "../server/agent/scope.ts";
 import { loadEnv } from "../server/env.ts";
 import { parsePencil, pencilValue } from "../server/planner/pencil.ts";
 import { partStartHour } from "../server/rules/fit.ts";
-import { guessTags } from "../server/rules/tags.ts";
 import { createRuntime } from "../server/runtime.ts";
 import { ensurePostgres } from "../server/testing/postgres.ts";
 import { addLocalDays, atLocal, localDate } from "../server/time.ts";
@@ -86,7 +85,7 @@ try {
   // 09:10: the model chooses from the allowed gaps, every one of them before Friday 12:00.
   const tz = rt.timeZone;
   ports.clock.set(atLocal("2026-11-02", 9, 0, tz), true);
-  const fridge = await rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text: PENCIL_ITEM, tags: guessTags(PENCIL_ITEM), createdVia: Channel.app, sourceMessage: "route-pencil-item" });
+  const fridge = await rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text: PENCIL_ITEM, tags: [BacklogTag.short], neededBy: atLocal("2026-11-06", 12, 0, tz).toISOString(), createdVia: Channel.app, sourceMessage: "route-pencil-item" });
   ports.clock.set(atLocal("2026-11-03", 9, 10, tz), true);
   const scope = jobScope(rt, "route-pencil", "route-pencil-msg", "cal", Channel.app);
   const reply = (await new HouseAgent(scope).tap(`backlog:${fridge.id}`, ActionKind.accept, "2026-11-08 morning")).reply;

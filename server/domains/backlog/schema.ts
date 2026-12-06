@@ -3,12 +3,13 @@ import { relations } from "drizzle-orm";
 import { boolean, date, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
 
-/** CAP-2: no due date, no priority. Only tags. */
+/** CAP-2: no due date, no priority. Only tags, and (HOU-178) the moment its own words say it is needed by. */
 export const items = pgTable("items", {
   id: id(),
   text: text("text").notNull(),
   tags: text("tags", { enum: values(BacklogTag) }).array().notNull().default([]),
   confirmedTags: boolean("confirmed_tags").notNull().default(false),
+  neededBy: at("needed_by"),
   status: text("status", { enum: values(BacklogStatus) }).notNull().default(BacklogStatus.active),
   notNowCount: integer("not_now_count").notNull().default(0),
   createdBy: text("created_by").notNull(),

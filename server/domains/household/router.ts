@@ -353,8 +353,6 @@ export function householdRouter(db: HouseholdDb) {
         return toModelKeyStatus(saved);
       }),
 
-    tagHints: readProcedure.output(z.array(z.object({ word: z.string(), tag: z.string() }))).query(async () => db.select({ word: schema.tagHints.word, tag: schema.tagHints.tag }).from(schema.tagHints)),
-
     exportPerson: systemProcedure.input(zPersonInput).query(async ({ input }) => ({
       person: await db.query.people.findFirst({ where: eq(schema.people.id, input.person) }),
       identities: await db.select().from(schema.identities).where(eq(schema.identities.personId, input.person)),

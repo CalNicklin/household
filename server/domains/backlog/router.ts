@@ -56,6 +56,7 @@ const toItem = (r: typeof schema.items.$inferSelect): BacklogItem => ({
   text: r.text,
   tags: r.tags,
   confirmedTags: r.confirmedTags,
+  neededBy: r.neededBy === null ? null : iso(r.neededBy),
   status: r.status,
   notNowCount: r.notNowCount,
   createdBy: r.createdBy,
@@ -297,7 +298,7 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         if (existing !== undefined) return toItem(existing);
         const [row] = await db
           .insert(schema.items)
-          .values({ text: input.text, tags: [...new Set(input.tags)], createdBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now })
+          .values({ text: input.text, tags: [...new Set(input.tags)], neededBy: input.neededBy === undefined ? null : new Date(input.neededBy), createdBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now })
           .returning();
         if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");

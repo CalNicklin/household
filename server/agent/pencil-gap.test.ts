@@ -1,13 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { ActionKind, ActorKind, Channel } from "@household/contracts";
+import { ActionKind, ActorKind, BacklogTag, Channel } from "@household/contracts";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { gatherFacts } from "../planner/gather.ts";
 import { pencilValue } from "../planner/pencil.ts";
 import { deadlineOf } from "../rules/deadline.ts";
 import { allowedGaps, partOfDay } from "../rules/fit.ts";
-import { guessTags } from "../rules/tags.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
-import { atLocal } from "../time.ts";
+import { atLocal, startOfLocalDay } from "../time.ts";
 import { HouseAgent } from "./agent.ts";
 import { chosenGap, gapReason } from "./pencil-gap.ts";
 import { jobScope } from "./scope.ts";
@@ -40,16 +39,17 @@ function modelAnswers(text: string): string[] {
   return prompts;
 }
 
-async function added(text: string, id: string) {
+/** Cal's item, added on Monday at 9am with the tags and deadline the model read from its words. */
+async function added(text: string, id: string, neededBy: Date | null = null) {
   h.ports.clock.set(atLocal(MON, 9, 0, TZ), true);
-  return h.rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text, tags: guessTags(text), createdVia: Channel.app, sourceMessage: id });
+  return h.rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text, tags: [BacklogTag.short], ...(neededBy === null ? {} : { neededBy: neededBy.toISOString() }), createdVia: Channel.app, sourceMessage: id });
 }
 
 const pencilTap = (ref: string, message: string) => new HouseAgent(jobScope(h.rt, `job-${message}`, message, "cal", Channel.app)).tap(ref, ActionKind.accept, null);
 
 describe("HOU-178: Pencil it in picks its own time, from the gaps the rules allow", () => {
   test("[PRO-8][CAP-2] the model only sees allowed gaps, and one it answers outside the list falls back to the first allowed gap", async () => {
-    const item = await added(FRIDGE, "hou-178-stub");
+    const item = await added(FRIDGE, "hou-178-stub", atLocal("2026-11-06", 12, 0, TZ));
     h.ports.clock.set(atLocal(TUE, 9, 10, TZ), true);
     const now = h.ports.clock.now();
     const gaps = allowedGaps(await gatherFacts(h.rt, TUE, 7), item, now, TUE, 7, deadlineOf(item, TZ));
@@ -60,7 +60,7 @@ describe("HOU-178: Pencil it in picks its own time, from the gaps the rules allo
     const result = await pencilTap(`backlog:${item.id}`, "msg-stub");
     // Every gap listed is before Friday lunchtime, and Sunday is not among them.
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain("Needed by Friday lunchtime");
+    expect(prompts[0]).toContain("Needed by 12:00 Friday 6 November");
     expect(prompts[0]).not.toContain("Sunday 8 November");
     const [response] = await h.rt.system("t").plans.responsesForRef({ ref: `backlog:${item.id}` });
     expect(response?.value).toBe(pencilValue({ date: first.date, dayPart: partOfDay(first.startHour) }));
@@ -81,11 +81,11 @@ describe("HOU-178: Pencil it in picks its own time, from the gaps the rules allo
   });
 
   test("[PRO-8][CAP-2][PRV-1] with no gap allowed nothing is pencilled in, the model is not asked, and the reply says why", async () => {
-    const item = await added("Return the hired ladder by Monday", "hou-178-none");
+    const item = await added("Return the hired ladder by Monday", "hou-178-none", startOfLocalDay(TUE, TZ));
     h.ports.clock.set(atLocal(TUE, 9, 10, TZ), true);
     const prompts = modelAnswers("1");
     const result = await pencilTap(`backlog:${item.id}`, "msg-none");
-    expect(result.reply).toBe("There's no free time that suits it before Monday, so I haven't pencilled it in. You could ask for a reminder instead.");
+    expect(result.reply).toBe("There's no free time that suits it before the end of Monday 2 November, so I haven't pencilled it in. You could ask for a reminder instead.");
     expect(prompts).toEqual([]);
     expect(await h.rt.system("t").plans.responsesForRef({ ref: `backlog:${item.id}` })).toEqual([]);
     expect(await h.rt.system("t").backlog.get({ id: item.id })).toEqual(item);

@@ -231,6 +231,12 @@ export const zBacklogItem = z.object({
   tags: z.array(zBacklogTag),
   /** Tags a person confirmed or corrected; the rest are the app's guesses (CAP-3). */
   confirmedTags: z.boolean(),
+  /**
+   * HOU-178 (CAP-2): the moment it is too late, when its words said one ("by Friday lunchtime"), as the
+   * model read them when it was added. Not a due date: never shown, never overdue, never a priority; it
+   * only keeps suggestions and pencilling before it.
+   */
+  neededBy: zIsoDateTime.nullable(),
   status: zBacklogStatus,
   notNowCount: z.number().int(),
   createdBy: z.string(),

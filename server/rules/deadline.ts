@@ -1,74 +1,41 @@
 /**
- * HOU-178 (CAP-2): the deadline in a backlog item's own words ("by Friday lunchtime", "before the
- * 12th", "ahead of the weekend"). Read by rules from the words each time, never stored as a due date,
- * and read from the day the item was added, not from today: "by Friday" said on a Monday is that Friday.
+ * HOU-178 (CAP-2): when an item is needed by. The model reads it from the person's words when the item is
+ * added ("by Friday lunchtime" is Friday at midday) into typed fields; code turns those into one instant,
+ * stored on the item. Nothing here ever reads an item's text.
  */
-import type { BacklogItem, LocalDate } from "@household/contracts";
-import { addLocalDays, atLocal, isRealDate, localDate, startOfLocalDay } from "../time.ts";
-import { clockIn, PART_OF_DAY } from "./remind.ts";
-import { dayIn, daysIn } from "./day-words.ts";
+import type { BacklogItem, When } from "@household/contracts";
+import { addLocalDays, atLocal, localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
+import { resolveWhen } from "./when.ts";
 
 /**
- * The instant it is needed by. `words` are the item's own ("by Friday lunchtime", "ahead of the
- * weekend"), and `day` the day part of them ("Friday lunchtime", "the weekend"), for saying why.
+ * The instant it is needed by, and how the house says it: `words` ("by 12:00 Friday 6 November") and
+ * `day`, the part after "by" ("the end of Thursday 5 November"), for "before …".
  */
 export type Deadline = { at: Date; words: string; day: string };
 
-/** "by", "before" or "ahead of", then the words up to the next punctuation; a clock time's ":" or "." ("8:30") is not punctuation. */
-const KEYWORD = /\b(by|before|ahead of)\s+((?:\d[:.]\d\d|[^,.;:!?()])+)/gi;
-/** The words after the keyword name a day: a weekday, today, tomorrow, the weekend, a date, "the 12th". */
-const NAMES_A_DAY = /^(?:(?:the|this|next)\s+)?(?:mon|tue|wed|thu|fri|sat|sun|today|tonight|tomorrow|weekend|\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/;
-/** Where a deadline phrase stops: "by Friday so they can collect it" is about Friday. */
-const PHRASE_END = /\s+(?:and|or|so|because|when|if|then|for|to|ready|in case)\b.*$/i;
-/** "the 12th": a day of the month, with no month named. */
-const DAY_OF_MONTH = /^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)$/;
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** "the 12th" from the day added: this month's if it is still to come (that day included), else next month's. */
-function dayOfMonth(day: number, added: LocalDate): LocalDate | null {
-  const [year, month] = [Number(added.slice(0, 4)), Number(added.slice(5, 7))];
-  const thisMonth = `${year}-${pad(month)}-${pad(day)}`;
-  const date = thisMonth >= added ? thisMonth : month === 12 ? `${year + 1}-01-${pad(day)}` : `${year}-${pad(month + 1)}-${pad(day)}`;
-  return isRealDate(date) ? date : null;
-}
-
-/** The instant one phrase after its keyword names, or null when it names no day or one that can't be settled. */
-function deadlineAt(keyword: string, phrase: string, added: LocalDate, timeZone: string): Date | null {
-  // "next Friday" could be this week's or the one after: not settled, so no deadline.
-  if (/^next\b/.test(phrase)) return null;
-  // The weekend is needed by when it starts, whichever word comes before it.
-  if (/\bweekend\b/.test(phrase)) {
-    const weekend = daysIn(phrase, added);
-    return weekend === null ? null : startOfLocalDay(weekend.from, timeZone);
-  }
-  const ordinal = DAY_OF_MONTH.exec(phrase);
-  const day = ordinal?.[1] === undefined ? dayIn(phrase, added) : dayOfMonth(Number(ordinal[1]), added);
-  if (day === null) return null;
-  const evening = /\b(tonight|evening|night|pm)\b/.test(phrase);
-  const time = clockIn(phrase, evening, /\bmorning\b/.test(phrase), null) ?? PART_OF_DAY.find((p) => p.words.test(phrase))?.time ?? null;
-  if (time !== null) return atLocal(day, Number(time.slice(0, 2)), Number(time.slice(3, 5)), timeZone);
-  // "by Friday" is all of Friday; "before Friday" and "ahead of Friday" are up to its start.
-  return startOfLocalDay(keyword === "by" ? addLocalDays(day, 1) : day, timeZone);
-}
+/** The part of a `When` a deadline takes: its last day, and a time on it if one was said. */
+export type NeededBy = Pick<When, "on" | "at" | "part">;
 
 /**
- * The deadline an item's words state, or null when they state none or name a day that can't be
- * settled ("by Wednesday 3 November" when the 3rd is a Tuesday, "by next Friday"). With more than
- * one, the earliest.
+ * The instant a deadline the model read means: the time on its day when one was said, otherwise the end
+ * of that day ("by Friday" is all of Friday). A day or time already gone is a problem, worded for the person.
  */
-export function deadlineOf(item: Pick<BacklogItem, "text" | "createdAt">, timeZone: string): Deadline | null {
-  const added = localDate(new Date(item.createdAt), timeZone);
-  let found: Deadline | null = null;
-  for (const match of item.text.matchAll(KEYWORD)) {
-    const keyword = (match[1] ?? "").toLowerCase();
-    const said = (match[2] ?? "").replace(PHRASE_END, "").trim();
-    const phrase = said.toLowerCase();
-    if (!NAMES_A_DAY.test(phrase)) continue;
-    const at = deadlineAt(keyword, phrase, added, timeZone);
-    if (at !== null && (found === null || at < found.at)) found = { at, words: `${keyword} ${said}`, day: said };
-  }
-  return found;
+export function neededByAt(when: NeededBy, now: Date, timeZone: string): { ok: true; at: Date } | { ok: false; error: string } {
+  const resolved = resolveWhen(when, now, timeZone);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+  const { date, time } = resolved.when;
+  if (time === null) return { ok: true, at: startOfLocalDay(addLocalDays(date, 1), timeZone) };
+  return { ok: true, at: atLocal(date, Number(time.slice(0, 2)), Number(time.slice(3, 5)), timeZone) };
+}
+
+/** The item's deadline as the house says it, or null when it has none. */
+export function deadlineOf(item: Pick<BacklogItem, "neededBy">, timeZone: string): Deadline | null {
+  if (item.neededBy === null) return null;
+  const at = new Date(item.neededBy);
+  const time = localTime(at, timeZone);
+  const date = localDate(at, timeZone);
+  const day = time === "00:00" ? `the end of ${longDate(addLocalDays(date, -1))}` : `${time} ${longDate(date)}`;
+  return { at, words: `by ${day}`, day };
 }
 
 /** Whether a gap starting at `start` is too late for the item: at or after its deadline. */

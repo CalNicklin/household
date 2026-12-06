@@ -1,25 +1,16 @@
-import { type LocalDate, Meridiem, PartOfDay, type ReminderChangeFromWords, ReminderDay, type ReminderWhenFromWords } from "@household/contracts";
-import { clockWords } from "../rules/remind.ts";
-import { dayIn } from "../rules/day-words.ts";
+import { type LocalDate, ReminderDay, type When } from "@household/contracts";
 import { addLocalDays } from "../time.ts";
+import { atOf, clockWords, dayIn, PARTS } from "./practice-words.ts";
 
 /**
  * The practice model's reading of reminders (QA-9): what a real model reads from someone's words into
- * the reminder tools' typed fields, done with regular expressions for the household's own phrasing.
+ * the tools' typed `when`, done with regular expressions for the household's own phrasing.
  * Only the practice model uses this; the tools and the rules never parse language (PRO-8).
  */
 
 /** A day named in a way `dayIn` could not settle ("Tuesday 4 November" when the 4th is a Wednesday). */
 const NAMES_A_DAY = /\b(mon|tues?|wed(?:nes)?|thur?s?|fri|satur|sun)(day)?\b|\b\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b20\d{2}-\d{2}-\d{2}\b/;
 const SAYS_TODAY = /\b(today|tonight|tomorrow)\b/;
-
-const PARTS: readonly { words: RegExp; part: PartOfDay }[] = [
-  { words: /\b(tonight|night)\b/, part: PartOfDay.tonight },
-  { words: /\bevening\b/, part: PartOfDay.evening },
-  { words: /\bafternoon\b/, part: PartOfDay.afternoon },
-  { words: /\bmorning\b/, part: PartOfDay.morning },
-  { words: /\b(noon|midday|lunchtime)\b/, part: PartOfDay.midday },
-];
 
 /** "in an hour", "in 20 minutes", "in half an hour": minutes from now, or null. */
 function minutesFromNow(text: string): number | null {
@@ -31,31 +22,27 @@ function minutesFromNow(text: string): number | null {
 }
 
 /**
- * When a reminder is for, as typed fields: the day ("today", "tomorrow" or the date), the clock time as
- * said, the part of the day, or minutes from now. Only what was said. null when it names a day that
- * can't be settled ("Tuesday 4 November" when the 4th is a Wednesday): the practice model asks which.
+ * When a reminder is for, as `When`: the day ("today", "tomorrow" or the date), the clock time as said,
+ * the part of the day, or minutes from now. Only what was said. null when it names a day that can't be
+ * settled ("Tuesday 4 November" when the 4th is a Wednesday): the practice model asks which.
  */
-export function whenFromPhrase(phrase: string | null, today: LocalDate): ReminderWhenFromWords | null {
+export function whenFromPhrase(phrase: string | null, today: LocalDate): When | null {
   const text = (phrase ?? "").toLowerCase().trim();
   const inMinutes = minutesFromNow(text);
   if (inMinutes !== null) return { inMinutes };
   const date = dayIn(text, today);
   if (date === null && NAMES_A_DAY.test(text)) return null;
-  const day = date === null ? undefined : date === today ? ReminderDay.today : date === addLocalDays(today, 1) ? ReminderDay.tomorrow : date;
+  const on = date === null ? undefined : date === today ? ReminderDay.today : date === addLocalDays(today, 1) ? ReminderDay.tomorrow : date;
   const clock = clockWords(text);
-  const partOfDay = PARTS.find((p) => p.words.test(text))?.part;
-  return {
-    ...(day === undefined ? {} : { day }),
-    ...(clock === null ? {} : { clock: { hour: clock.hour, minute: clock.minute, ...(clock.meridiem === undefined ? {} : { meridiem: clock.meridiem === "pm" ? Meridiem.pm : Meridiem.am }) } }),
-    ...(partOfDay === undefined ? {} : { partOfDay }),
-  };
+  const part = PARTS.find((p) => p.words.test(text))?.part;
+  return { ...(on === undefined ? {} : { on }), ...(clock === null ? {} : { at: atOf(clock) }), ...(part === undefined ? {} : { part }) };
 }
 
-/** A change to a reminder's time as typed fields, or null for a day that can't be settled. "later" with no time takes the time off. */
-export function changeFromPhrase(phrase: string, today: LocalDate): Omit<ReminderChangeFromWords, "reminder"> | null {
+/** A change to a reminder's time as `When`, or null for a day that can't be settled. "later" with no time takes the time off. */
+export function changeFromPhrase(phrase: string, today: LocalDate): When | null {
   const when = whenFromPhrase(phrase, today);
   if (when === null) return null;
-  const noTime = when.clock === undefined && when.inMinutes === undefined && /\b(later|no time|any ?time|sometime)\b/i.test(phrase);
+  const noTime = when.at === undefined && when.inMinutes === undefined && /\b(later|no time|any ?time|sometime)\b/i.test(phrase);
   return noTime ? { ...when, noTime: true } : when;
 }
 
