@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { evidence, expect, login, reset, test } from "./fixtures.ts";
+import { evidence, expect, login, reset, test, underServiceWorker } from "./fixtures.ts";
 
 /**
  * HOU-159: talking to the house from any screen: a Send button, a mic that says what it is doing,
@@ -93,6 +93,38 @@ for (const size of ["ipad", "phone"] as const) {
     await expect(answer(page).getByText("From the house")).toBeVisible();
     await expect(answer(page)).toBeInViewport({ ratio: 1 });
     await evidence(page, `HOU-159-lists-${size}${engine()}`, { fullPage: false });
+    await page.context().close();
+  });
+
+  test(`[MOM-8] (HOU-149) the composer holds still while a screen's content arrives, so a tap on it then still lands (${size})`, async ({ browser, request, baseURL }) => {
+    await reset(request);
+    const page = await open(browser, size, baseURL);
+    await typeAndSend(page, "what should I prioritise today?");
+    await expect(answer(page).getByText("The one thing")).toBeVisible();
+    // Week's content is held back until the composer has been measured, as on a slow connection.
+    await underServiceWorker(page);
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/api\/trpc\/week/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/week");
+    const toggle = page.getByRole("button", { name: "Today with the house · 1" });
+    await expect(toggle).toBeVisible();
+    // Where it is up and down: its width can change by a hair when the web font arrives.
+    const place = async () => {
+      const r = await toggle.boundingBox();
+      return { x: r?.x, y: r?.y, height: r?.height };
+    };
+    const before = await place();
+    release?.();
+    await expect(page.getByRole("region", { name: "Monday 2 November" })).toBeVisible();
+    expect(await place()).toEqual(before);
+    await toggle.click();
+    await expect(conversation(page).getByText("“what should I prioritise today?”")).toBeVisible();
     await page.context().close();
   });
 
