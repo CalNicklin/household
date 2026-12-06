@@ -1,0 +1,80 @@
+# FB-3 / GT-27: the real-model evals (`pnpm eval`), started by hand only. Each run costs API money, so
+# nothing starts it on a push or a pull request: a person (or their agent session) runs it from the
+# Actions tab or with `gh api -X POST repos/CalNicklin/household/actions/workflows/eval.yml/dispatches
+# -f ref=<branch>`, on `main` for a baseline and on a PR's branch before opening the PR. The report is the
+# run's summary and its `eval-report` artifact. docs/OPERATIONS.md, "Evals".
+name: eval
+on:
+  workflow_dispatch:
+    inputs:
+      set:
+        description: "Which cases: dev, held-out, or all"
+        type: choice
+        options: [all, dev, held-out]
+        default: all
+      case:
+        description: "One case id, or empty for every case in the set"
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # Throwaway database for the run: trust auth, so there is no password to leak.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/postgres
+      THROWAWAY_DATABASE: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A photo case renders its list in Chromium.
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Eval (the model; only this step has the Anthropic key)
+        env:
+          # EVAL_ANTHROPIC_API_KEY if it is set, else the review's key.
+          ANTHROPIC_API_KEY: ${{ secrets.EVAL_ANTHROPIC_API_KEY || secrets.REVIEW_ANTHROPIC_API_KEY }}
+          MODEL_ID: ${{ vars.EVAL_MODEL || 'claude-opus-5-5' }}
+          SET: ${{ inputs.set }}
+          CASE: ${{ inputs.case }}
+        run: |
+          args=(--out eval-report.md)
+          if [ "$SET" != "all" ]; then args+=(--set "$SET"); fi
+          if [ -n "$CASE" ]; then args+=(--case "$CASE"); fi
+          node scripts/eval.ts "${args[@]}"
+      - name: Report
+        if: always()
+        run: |
+          if [ -f eval-report.md ]; then
+            cat eval-report.md
+            cat eval-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: eval-report.md
+          if-no-files-found: ignore
