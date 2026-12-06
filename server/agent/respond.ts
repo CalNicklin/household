@@ -1,16 +1,18 @@
-import { ActionKind, BacklogStatus, BlockType, Channel, DayPart, type LocalDate, LongTool, ModeKind, NotificationStatus, type PencilSlot, ReminderStatus, RhythmSource, ShoppingStatus, zLocalTime } from "@household/contracts";
+import { ActionKind, BacklogStatus, BlockType, Channel, DayPart, type LocalDate, LongTool, ModeKind, NotificationStatus, type PencilSlot, type Reminder, type ReminderOccurrence, ReminderStatus, RhythmSource, ShoppingStatus, zLocalTime } from "@household/contracts";
 import { START_REF_PREFIX } from "../planner/first-day.ts";
 import { forecasts, gatherFacts } from "../planner/gather.ts";
 import { parsePencil, pencilledLine } from "../planner/pencil.ts";
 import { deadlineOf, tooLate } from "../rules/deadline.ts";
 import { findSlot, partOfDay, partStartHour } from "../rules/fit.ts";
+import { reminderDayWords } from "../rules/remind.ts";
+import { isAt, nextOccurrence, occurrenceIn } from "../rules/repeat.ts";
 import { addLocalDays, atLocal, dayPartWords, localDate, localHour, longDate, weekdayOf } from "../time.ts";
+import { type Effect, Effects } from "./effects.ts";
 import { cancelReminder, changeReminder, closedSay, replanFor } from "./reminders.ts";
+import type { JobScope } from "./scope.ts";
 
 /** What a tap or an act did: the words, and what the job does afterwards (GT-15). */
 export type Responded = { say: string; effects: Effect[] };
-import { type Effect, Effects } from "./effects.ts";
-import type { JobScope } from "./scope.ts";
 
 export function dayPartOf(hour: number): DayPart {
   return hour < 12 ? DayPart.morning : hour < 17 ? DayPart.afternoon : DayPart.evening;
@@ -60,20 +62,38 @@ async function weatherNow(scope: JobScope, now: Date): Promise<string> {
 /** A tap's words, and what it leaves for the job to do. */
 const said = (say: string, effects: Effect[] = []): Responded => ({ say, effects });
 
+/**
+ * GT-14: the occurrence a tap on a repeating reminder names (its buttons carry it), for the router to
+ * close or move only that one; nothing for a one-off, or a tap that names none. Or what to say instead,
+ * changing nothing: the reminder is closed, or (GT-14) the occurrence tapped is already past.
+ */
+function tapOn(reminder: Reminder, action: ActionKind, value: string | null, today: LocalDate): { occurrence: ReminderOccurrence } | Record<string, never> | string {
+  if (reminder.status !== ReminderStatus.open) return closedSay(reminder.status);
+  const tapped = reminder.cron === null || action === ActionKind.retime || action === ActionKind.cancel ? null : occurrenceIn(value);
+  if (tapped === null) return {};
+  if (isAt(reminder, tapped)) return { occurrence: tapped };
+  return `That one has passed. The next is ${reminder.time === null ? "" : `at ${reminder.time} `}${reminderDayWords(reminder.date, today)}: ${reminder.text}.`;
+}
+
+/** CAP-10: Done on a reminder. GT-14: on a repeating one it closes this occurrence only, and the next is still to come. */
+async function reminderDone(scope: JobScope, ref: string, reminder: Reminder, date: LocalDate, tap: { occurrence?: ReminderOccurrence }): Promise<Responded> {
+  await scope.api.plans.respond({ ref, action: ActionKind.done, channel: scope.channel, date, value: null });
+  const next = reminder.cron === null ? {} : { next: nextOccurrence(reminder.cron, reminder, scope.rt.timeZone) };
+  const done = await scope.api.backlog.reminderDone({ id: reminder.id, sourceMessage: scope.messageId, ...tap, ...next });
+  // Its own day's plan, and the day before's, which shows it under Tomorrow (HOU-177); a repeating one's next day's too.
+  return said(`Done: ${reminder.text}.`, [Effects.closeRef(ref, "done"), Effects.replan(date), ...(await replanFor(scope, [reminder.date, done.date]))]);
+}
+
 async function respondToReminder(scope: JobScope, ref: string, action: ActionKind, date: LocalDate, value: string | null): Promise<Responded> {
   const reminder = await scope.api.backlog.getReminder({ id: ref.slice("reminder:".length) });
   if (reminder === null) return said("I can't find that reminder.");
-  if (reminder.status !== ReminderStatus.open) return said(closedSay(reminder.status));
-  if (action === ActionKind.done) {
-    await scope.api.plans.respond({ ref, action, channel: scope.channel, date, value: null });
-    await scope.api.backlog.reminderDone({ id: reminder.id, sourceMessage: scope.messageId });
-    // Its own day's plan, and the day before's, which shows it under Tomorrow (HOU-177).
-    return said(`Done: ${reminder.text}.`, [Effects.closeRef(ref, "done"), Effects.replan(date), ...(await replanFor(scope, [reminder.date]))]);
-  }
+  const tap = tapOn(reminder, action, value, date);
+  if (typeof tap === "string") return said(tap);
+  if (action === ActionKind.done) return reminderDone(scope, ref, reminder, date, tap);
   if (action === ActionKind.snooze || action === ActionKind.notToday) {
     const to = addLocalDays(reminder.date > date ? reminder.date : date, 1);
     await scope.api.plans.respond({ ref, action: ActionKind.snooze, channel: scope.channel, date, value: to });
-    await scope.api.backlog.moveReminder({ id: reminder.id, date: to, sourceMessage: scope.messageId });
+    await scope.api.backlog.moveReminder({ id: reminder.id, date: to, sourceMessage: scope.messageId, ...tap });
     // Every plan that showed it or will show it: its old day, its new day and the day before each (HOU-177).
     const effects = [Effects.closeRef(ref, "dismissed"), Effects.replan(date), Effects.replan(addLocalDays(date, 1)), ...(await replanFor(scope, [reminder.date, to]))];
     return said(to === addLocalDays(date, 1) ? `Moved to tomorrow: ${reminder.text}.` : `Moved to ${longDate(to)}: ${reminder.text}.`, effects);

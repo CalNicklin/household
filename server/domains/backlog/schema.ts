@@ -28,7 +28,8 @@ export const notNows = pgTable("not_nows", {
 
 /**
  * CAP-10: a reminder one of us asked for. With no time, one left open at the end of its day becomes a
- * backlog item (`itemId`) with the same text and author.
+ * backlog item (`itemId`) with the same text and author. GT-14: one with a `cron` repeats; its `date`
+ * and `time` are its next occurrence, and it stays open until it is cancelled.
  */
 export const reminders = pgTable("reminders", {
   id: id(),
@@ -43,6 +44,8 @@ export const reminders = pgTable("reminders", {
   itemId: text("item_id").references(() => items.id, { onDelete: "set null" }),
   createdAt: createdAt(),
   doneAt: at("done_at"),
+  /** GT-14: a standard five-field cron in the house's time zone; null for a one-off. */
+  cron: text("cron"),
 });
 
 export const remindersRelations = relations(reminders, ({ one }) => ({
