@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ActionKind } from "@household/contracts";
+import { ActionKind, HandlerKind } from "@household/contracts";
 import { chatHistory, notKept, shownInChat } from "./history.ts";
 
 const day = [
@@ -63,5 +63,13 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
     expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: "reminder", input: { ref: "reminder:r1" } }]))).toBe(false);
     expect(shownInChat(tap(ActionKind.notToday))).toBe(false);
     expect(shownInChat(tap(ActionKind.snooze))).toBe(false);
+  });
+});
+
+describe("GT-19: the chat reads a tool call's kind, never an old tool name", () => {
+  test("[GT-19][HOU-179] a Done on a card shows when its call's kind is card and its ref a backlog item; an untyped call never does", () => {
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: HandlerKind.card, input: { ref: "backlog:1" } }]))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: HandlerKind.card, input: { ref: "event:1" } }]))).toBe(false);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "backlog:1" } }]))).toBe(false);
   });
 });

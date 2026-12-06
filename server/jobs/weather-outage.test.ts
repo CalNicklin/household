@@ -90,7 +90,7 @@ describe("HOU-170: a weather outage never stops planning", () => {
     expect(plan?.blocks.some((b) => b.id === `washing:${MON}`)).toBe(true);
   });
 
-  test("[CAP-9] a delivery job whose re-plan fails still records the arrival, succeeds, and the re-plan is retried", async () => {
+  test("[GT-19][CAP-9] a delivery job whose re-plan fails still records the arrival, succeeds, and the re-plan is retried", async () => {
     const shopping = h.rt.ports.shopping;
     // Something in the re-plan breaks (here, composing the shop blocks), after the tool succeeded.
     h.rt.ports.shopping = Object.create(shopping, {

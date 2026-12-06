@@ -30,7 +30,7 @@ const PICK = { ref: "washing:today", title: "Hang the washing out", why: "Dry un
 const lookedAtOneThing: ToolCall = { tool: "look", kind: ViewKind.oneThing, input: { view: ViewKind.oneThing }, output: { done: [], data: PICK, say: `${PICK.title}. ${PICK.why}` } };
 
 describe("today's conversation with the house (HOU-159)", () => {
-  test("[MOM-2][MOM-8] (HOU-159) a question and its follow-up are both shown, oldest first, each with what you said and what the house said", async () => {
+  test("[MOM-2][MOM-8][GT-19] (HOU-159) a question and its follow-up are both shown, oldest first, each with what you said and what the house said", async () => {
     const today = localDate(h.ports.clock.now(), h.rt.timeZone);
     at(today, 10);
     await answered("we're out of oat milk", "Added oat milk to the shop.");

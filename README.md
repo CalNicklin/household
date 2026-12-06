@@ -18,7 +18,13 @@ The sections headed "Cal only" (Channels, Platform, Quality and dev workflow, Co
 
 These are settled. Do not relitigate them in code; raise a question on the Linear issue if one is wrong.
 
-- **Architecture**: ingress adapters → coordinator → job (DBOS workflow) → one Mastra agent → tools. Time is an ingress like any other. Nothing else can invoke the agent.
+- **Architecture**: ingress adapters → coordinator → job (DBOS workflow) → one Mastra agent → tools. Time is an ingress like any other. Nothing else can invoke the agent. Inside the agent, in layers:
+  1. **Tools**: seven generic ones (`add`, `schedule`, `change`, `remove`, `act`, `look`, `confirm`), thin: check the input, resolve, ask, run.
+  2. **Policy and registry**: one permission policy (`can`) decides what a message may do; the registry finds the handler for a kind.
+  3. **Handlers**: one per kind of thing (reminder, day status, routine, booking, delivery, backlog, shop, list item, contact, card, and the views), each writing through one domain router as the acting person.
+  4. **Domain routers**: the only way into each domain's database.
+
+  Beside them: the resolvers (`when` for times, `who` for people), the numbered In view list every prompt carries, and the one effects runner that applies what handlers return (replans, messages, shop runs).
 - **UI**: a PWA built with TanStack Start. The home screen is server-driven: the planner returns an ordered list of typed blocks (`context`, `mode`, `event`, `suggestion`, `alert`, `arrival`, `backlog-pick`, `composer`) with a reason per block; the client maps block type to component and owns no layout logic. Nav is secondary.
 - **State**: Postgres, one database per domain, Drizzle + drizzle-kit, relations declared in both the table and `relations()`. No Postgres enums; enumerated values are `as const` objects in the root `contracts` package, which nothing else may import from. Domains talk only through their tRPC router.
 - **Durability**: DBOS workflows for every job, child workflows for long tool calls, DBOS scheduled workflows for timers. No hand-written queue.

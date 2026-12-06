@@ -14,7 +14,7 @@ afterAll(async () => h.close());
 const listed = async () => (await h.rt.system("t").backlog.list()).map((i) => i.text);
 
 describe("GT-9: a backlog item's tags and deadline come typed from the model; code never reads its words", () => {
-  test("[CAP-3][GT-9] an item without tags is refused with what to send, and nothing is added", async () => {
+  test("[CAP-3][GT-9][GT-11] an item without tags is refused with what to send, and nothing is added", async () => {
     const { call } = await agentTools(h.rt, "priya", { job: "job-untagged", message: "msg-untagged" });
     const result = await call("add", { kind: "backlog", items: [{ text: "Ring the plumber by Friday" }] });
     expect(result).toMatchObject({ error: expect.stringContaining("Give each item attrs.tags") });

@@ -52,14 +52,14 @@ async function post(person: string, clientId: string, body: Record<string, unkno
 }
 
 describe("RTN-1: say what you want to do regularly, hear what the house understood, change it or say yes, all in the chat", () => {
-  test("[RTN-1] a routine asked for becomes a draft waiting for its owner, read back in the chat with a question", async () => {
+  test("[RTN-1][GT-17] a routine asked for becomes a draft waiting for its owner, read back in the chat with a question", async () => {
     const { call } = await turn();
     expect((await call("schedule", routine("Guitar practice", { times: 3, minutes: 30 }))).say).toBe("Here's what I understood: Guitar practice, 3 times a week, 30 min. Shall I save it, or is there anything to change?");
     const [guitar] = await waiting("tom");
     expect(guitar).toMatchObject({ owner: "tom", title: "Guitar practice", timesPerWeek: 3, minutes: 30, conditions: [], status: RoutineStatus.draft, createdVia: Channel.app });
   });
 
-  test("[RTN-1] a change changes that part only; then a yes saves it", async () => {
+  test("[RTN-1][GT-17] a change changes that part only; then a yes saves it", async () => {
     expect(await change("Guitar practice", { count: { times: 4, per: "week" } })).toBe("Changed: Guitar practice, 4 times a week, 30 min. Shall I save it, or is there anything to change?");
     expect(await change("Guitar practice", { attrs: { conditions: [RoutineCondition.evenings] } })).toBe("Changed: Guitar practice, 4 times a week, 30 min, evenings. Shall I save it, or is there anything to change?");
     // RTN-3: saved, this week's sessions are placed at once, and the reply says when.
@@ -85,7 +85,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     expect((await h.rt.system("t").backlog.list()).length).toBe(before);
   });
 
-  test("[RTN-1] 'no' turns them down: nothing is saved, and nothing is left to change", async () => {
+  test("[RTN-1][GT-17] 'no' turns them down: nothing is saved, and nothing is left to change", async () => {
     const { call } = await turn("priya");
     // Nothing said about how often or how long: the house assumes once a week and 30 minutes.
     expect((await call("schedule", routine("Yoga"))).say).toBe("Here's what I understood: Yoga, once a week, 30 min. Shall I save it, or is there anything to change?");
