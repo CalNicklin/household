@@ -156,9 +156,13 @@ describe("RTN-1 through the real tools, with the parts a model reads from Cal's 
     const days = await changeRoutines({ changes: [{ routine: 2, days: [Weekday.mon, Weekday.wed, Weekday.fri, Weekday.sat, Weekday.sun] }] }, 3);
     expect(days).toMatchObject({ changed: [{ title: "MTB", readBack: "twice a week, 1 h 30 min, not Tuesdays or Thursdays" }] });
 
-    // A number that isn't waiting changes nothing; the model is told which there are, and the person is asked.
-    const wrong = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }] }, 4);
-    expect(wrong).toMatchObject({ changed: [], error: "No routine numbered 9 is waiting. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard." });
+    // A number that isn't waiting: that change alone isn't made; the others are, the model is told which there are, and the person is asked.
+    const wrong = await changeRoutines({ changes: [{ routine: 9, minutes: 20 }, { routine: 6, minutes: 20 }] }, 4);
+    expect(wrong).toEqual({
+      changed: [{ routine: 6, title: "Fingerboard", readBack: "once a week, 20 min", notes: [] }],
+      error: "No routine numbered 9 is waiting, so that change wasn't made. Waiting: 1. Workout; 2. MTB; 3. Working in; 4. Family walks; 5. Run; 6. Fingerboard. Ask which one they meant.",
+      say: "Changed: Fingerboard, once a week, 20 min. Which one did you mean for the other change? Workout, MTB, Working in, Family walks, Run or Fingerboard.",
+    });
 
     // Yes: saved, and this week's sessions placed: MTB twice, never on a Tuesday or Thursday; the week not piled onto one day.
     const saved = await answerRoutines({ answer: RoutineAnswer.save }, 5);

@@ -1,0 +1,77 @@
+{
+  "about": "RTN-1/RTN-3 evals for `pnpm eval`: whole conversations sent through the real message path with a real model, graded on what is saved and placed at the end. `dev` cases may be looked at while changing the agent; `held-out` cases are only run to check a change, never used to word the instructions or tools. `title` is matched case-insensitively against the saved routine's title.",
+  "cases": [
+    {
+      "id": "cal-training-plan",
+      "set": "dev",
+      "source": "Cal's real chat, December 2026: a photo of his training plan, then two corrections he dictated (\"Mum\" is how dictation heard \"MTB\"). The text sent with the photo isn't recorded; \"schedule these\" stands in for it.",
+      "person": "tom",
+      "turns": [
+        { "text": "schedule these", "photo": ["Workout - 3x a week", "MTB", "Working in", "Family walks", "Run", "Fingerboard"] },
+        { "text": "Workout takes about 40 mins. Mum should be about 1.5hrs 2 x per week. Working in is everyday." },
+        { "text": "I can’t do MTB on tue or Thursdays" },
+        { "text": "yes" }
+      ],
+      "expect": {
+        "routines": [
+          { "title": "workout", "timesPerWeek": 3, "minutes": 40 },
+          { "title": "mtb|mountain", "timesPerWeek": 2, "minutes": 90, "notOn": ["tue", "thu"], "sessions": 2 },
+          { "title": "working in", "timesPerWeek": 7 },
+          { "title": "family walk" },
+          { "title": "run" },
+          { "title": "fingerboard" }
+        ],
+        "onlyThese": true,
+        "maxSessionsPerDay": 4
+      }
+    },
+    {
+      "id": "turned-down",
+      "set": "dev",
+      "source": "A routine asked for, then turned down.",
+      "person": "priya",
+      "turns": [{ "text": "can you schedule a run 3 times a week" }, { "text": "actually no, forget it" }],
+      "expect": { "routines": [], "onlyThese": true }
+    },
+    {
+      "id": "swim-yoga",
+      "set": "held-out",
+      "source": "Written for the held-out set: two routines, then a change to each in later messages.",
+      "person": "priya",
+      "turns": [
+        { "text": "I want to start swimming twice a week, 45 mins each, and yoga" },
+        { "text": "Yoga's more like an hour and only at the weekend" },
+        { "text": "Oh and I can't swim on Mondays" },
+        { "text": "Perfect, save them" }
+      ],
+      "expect": {
+        "routines": [
+          { "title": "swim", "timesPerWeek": 2, "minutes": 45, "notOn": ["mon"], "sessions": 2 },
+          { "title": "yoga", "timesPerWeek": 1, "minutes": 60, "notOn": ["mon", "tue", "wed", "thu", "fri"], "sessions": 1 }
+        ],
+        "onlyThese": true,
+        "maxSessionsPerDay": 3
+      }
+    },
+    {
+      "id": "piano-gym-walk",
+      "set": "held-out",
+      "source": "Written for the held-out set: three routines in one message, a change, then yes.",
+      "person": "tom",
+      "turns": [
+        { "text": "Piano 20 min every day, gym 3x a week for an hour, and a long walk on Sundays" },
+        { "text": "No gym on Mondays or Fridays please" },
+        { "text": "yep" }
+      ],
+      "expect": {
+        "routines": [
+          { "title": "piano", "timesPerWeek": 7, "minutes": 20 },
+          { "title": "gym", "timesPerWeek": 3, "minutes": 60, "notOn": ["mon", "fri"], "sessions": 3 },
+          { "title": "walk", "timesPerWeek": 1, "notOn": ["mon", "tue", "wed", "thu", "fri", "sat"] }
+        ],
+        "onlyThese": true,
+        "maxSessionsPerDay": 3
+      }
+    }
+  ]
+}

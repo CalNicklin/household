@@ -359,8 +359,6 @@ export function houseTools(scope: JobScope) {
   // A photo's words are never a yes, a no or a change: only the person's own reply is (RTN-1).
   const PHOTO_IS_NOT_A_REPLY = "I've read the photo, but it can't answer for you: reply in the chat to save, change or drop what's waiting.";
 
-  /** "1. Workout; 2. MTB": the waiting routines by their numbers, for a reply that asks which one. */
-
   /**
    * RTN-1: things someone wants to do regularly for themselves, read by the model into typed parts
    * (contracts `zRoutineFromWords`). Code fills in what they didn't say and keeps each part within a
@@ -414,11 +412,8 @@ export function houseTools(scope: JobScope) {
       if (scope.withPhoto) return { changed: [], say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { changed: [], say: NOTHING_WAITING };
+      // Each change to a routine that is waiting is made; one naming no waiting routine is left, and said.
       const unknown = input.changes.filter((c) => waiting[c.routine - 1] === undefined);
-      if (unknown.length > 0) {
-        // Nothing changed: the model is told which numbers there are, and the person is asked.
-        return { changed: [], error: `No routine numbered ${unknown.map((c) => c.routine).join(", ")} is waiting. Waiting: ${numbered(waiting)}.`, say: `Which one? ${routineTitles(waiting).replace(/ and ([^,]*)$/, " or $1")}.` };
-      }
       const changed: { routine: number; title: string; readBack: string; notes: string[] }[] = [];
       const said: string[] = [];
       for (const c of input.changes) {
@@ -430,7 +425,13 @@ export function houseTools(scope: JobScope) {
         changed.push({ routine: c.routine, title: updated.title, readBack: routineWords(updated), notes: kept.notes });
         said.push(`Changed: ${updated.title}, ${routineWords(updated)}.`);
       }
-      return { changed, say: `${said.join(" ")} ${saveOrChange(waiting.length)}` };
+      if (unknown.length === 0) return { changed, say: `${said.join(" ")} ${saveOrChange(waiting.length)}` };
+      const which = routineTitles(waiting).replace(/ and ([^,]*)$/, " or $1");
+      return {
+        changed,
+        error: `No routine numbered ${unknown.map((c) => c.routine).join(", ")} is waiting, so that change wasn't made. Waiting: ${numbered(waiting)}. Ask which one they meant.`,
+        say: said.length === 0 ? `Which one? ${which}.` : `${said.join(" ")} Which one did you mean for the other change? ${which}.`,
+      };
     }),
   });
 

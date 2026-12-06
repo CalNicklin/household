@@ -15,6 +15,20 @@ function chunk(type: string, data: Uint8Array): Buffer {
  * so a photo journey runs end to end with no network and the same bytes path as a real photo.
  */
 export function practicePhoto(words: string): Uint8Array {
+  return withWords(blankPng(), words);
+}
+
+/**
+ * The same words chunk on a real picture (`pnpm eval` renders a written list with a browser): a real
+ * model reads the pixels, the practice model the chunk, so one case runs on both.
+ */
+export function withWords(png: Uint8Array, words: string): Uint8Array {
+  // The signature (8 bytes) and IHDR (25) come first; the words go straight after.
+  const head = 33;
+  return Buffer.concat([png.subarray(0, head), chunk("tEXt", Buffer.concat([Buffer.from("words", "latin1"), Buffer.from([0]), Buffer.from(words, "utf8")])), png.subarray(head)]);
+}
+
+function blankPng(): Uint8Array {
   // A 64×48 off-white image: grey, 8 bits, one filter byte per row.
   const width = 64;
   const height = 48;
@@ -28,7 +42,6 @@ export function practicePhoto(words: string): Uint8Array {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", ihdr),
-    chunk("tEXt", Buffer.concat([Buffer.from("words", "latin1"), Buffer.from([0]), Buffer.from(words, "utf8")])),
     chunk("IDAT", deflateSync(rows)),
     chunk("IEND", new Uint8Array()),
   ]);
