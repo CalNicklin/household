@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { AttachmentKind, Channel, ModelKeyCheck, PhotoMediaType, type Routine, RoutineStatus, Weekday, WeekdayOrder, zWeekday } from "@household/contracts";
+import { AttachmentKind, Channel, ModelKeyCheck, PhotoMediaType, type Reminder, type Routine, RoutineStatus, Weekday, WeekdayOrder, zIsoDateTime, zLocalDate, zLocalTime, zReminderStatus, zWeekday } from "@household/contracts";
 import { chromium } from "playwright";
 import { z } from "zod";
 import { practicePorts } from "../practice/fakes.ts";
@@ -36,13 +36,31 @@ const zExpectRoutine = z.object({
   /** Sessions placed this week. */
   sessions: z.number().int().optional(),
 });
+/** CAP-10 / HOU-174: a reminder the person asked for, as it should be at the end. `text` is a pattern. */
+const zExpectReminder = z.object({
+  text: z.string(),
+  date: zLocalDate.optional(),
+  /** "HH:MM", or null for one with no time. */
+  time: zLocalTime.nullable().optional(),
+  for: z.array(z.string()).optional(),
+  status: zReminderStatus.optional(),
+});
 const zCase = z.object({
   id: z.string(),
   set: z.enum(["dev", "held-out"]),
   source: z.string(),
   person: z.string(),
+  /** When the conversation starts (an ISO time); the practice household's start when left out. */
+  at: zIsoDateTime.optional(),
   turns: z.array(z.object({ text: z.string(), photo: z.array(z.string()).optional() })).min(1),
-  expect: z.object({ routines: z.array(zExpectRoutine), onlyThese: z.boolean().optional(), maxSessionsPerDay: z.number().int().optional() }),
+  expect: z.object({
+    routines: z.array(zExpectRoutine).default([]),
+    onlyThese: z.boolean().optional(),
+    maxSessionsPerDay: z.number().int().optional(),
+    reminders: z.array(zExpectReminder).optional(),
+    /** No reminder asked for in the conversation other than those expected. */
+    onlyTheseReminders: z.boolean().optional(),
+  }),
 });
 const zCases = z.object({ about: z.string(), cases: z.array(zCase) });
 type Case = z.infer<typeof zCase>;
@@ -53,7 +71,7 @@ const arg = (name: string) => {
 };
 const only = { set: arg("set"), case: arg("case") };
 const out = arg("out");
-const cases = ["routines"]
+const cases = ["routines", "reminders"]
   .flatMap((file) => zCases.parse(JSON.parse(readFileSync(new URL(`../practice/evals/${file}.json`, import.meta.url), "utf8"))).cases)
   .filter((c) => (only.set === undefined || c.set === only.set) && (only.case === undefined || c.id === only.case));
 if (cases.length === 0) throw new Error("no eval case matches");
@@ -98,6 +116,7 @@ type Result = { c: Case; turns: Turn[]; failures: string[]; saved: string[] };
 async function run(c: Case): Promise<Result> {
   await resetPractice(env);
   const ports = practicePorts({ frozen: true });
+  if (c.at !== undefined) ports.clock.set(c.at, true);
   const rt = await createRuntime(env, ports);
   await launchJobs(rt);
   const turns: Turn[] = [];
@@ -164,8 +183,33 @@ async function grade(c: Case, rt: Awaited<ReturnType<typeof createRuntime>>): Pr
     const n = sessions.filter((s) => dayOf(s.startsAt) === d).length;
     if (n > max) failures.push(`${n} sessions on ${d}, at most ${max} expected`);
   }
+  const reminders = await checkReminders(c, rt);
+  failures.push(...reminders.failures);
   const said = (r: Routine) => `${r.title} (${r.timesPerWeek}×${r.minutes} min${r.days.length > 0 ? `, ${r.days.join("/")}` : ""}${r.conditions.length > 0 ? `, ${r.conditions.join("/")}` : ""}; ${sessions.filter((s) => s.routine === r.id).length} placed)`;
-  return { failures, saved: saved.map(said) };
+  return { failures, saved: [...saved.map(said), ...reminders.saved] };
+}
+
+/** What is wrong with the reminders the person asked for, against what was expected of them. */
+async function checkReminders(c: Case, rt: Awaited<ReturnType<typeof createRuntime>>): Promise<{ failures: string[]; saved: string[] }> {
+  if (c.expect.reminders === undefined) return { failures: [], saved: [] };
+  const failures: string[] = [];
+  const all: Reminder[] = (await rt.system("eval").backlog.exportPerson({ person: c.person }))["reminders"] ?? [];
+  const matched = new Set<string>();
+  for (const e of c.expect.reminders) {
+    const pattern = new RegExp(e.text, "i");
+    const fits = (r: Reminder) => pattern.test(r.text) && (e.status === undefined || r.status === e.status) && !matched.has(r.id);
+    const r = all.find((x) => fits(x) && (e.time === undefined || x.time === e.time)) ?? all.find(fits);
+    if (r === undefined) {
+      failures.push(`no reminder like "${e.text}"${e.status === undefined ? "" : ` (${e.status})`}`);
+      continue;
+    }
+    matched.add(r.id);
+    if (e.date !== undefined && r.date !== e.date) failures.push(`${r.text}: on ${r.date}, expected ${e.date}`);
+    if (e.time !== undefined && r.time !== e.time) failures.push(`${r.text}: at ${r.time ?? "no time"}, expected ${e.time ?? "no time"}`);
+    if (e.for !== undefined && [...r.for].sort().join(",") !== [...e.for].sort().join(",")) failures.push(`${r.text}: for ${r.for.join(" & ")}, expected ${e.for.join(" & ")}`);
+  }
+  if (c.expect.onlyTheseReminders === true) failures.push(...all.filter((r) => !matched.has(r.id)).map((r) => `unexpected reminder: ${r.text} (${r.date} ${r.time ?? "no time"}, ${r.status})`));
+  return { failures, saved: all.map((r) => `reminder "${r.text}" ${r.date} ${r.time ?? "no time"} for ${r.for.join(" & ")} (${r.status})`) };
 }
 
 const results: Result[] = [];

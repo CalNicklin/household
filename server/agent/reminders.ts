@@ -1,5 +1,5 @@
-import { type LocalDate, type Reminder, ReminderStatus } from "@household/contracts";
-import { matchReminders, type ReminderWhen, saysWhich } from "../rules/remind.ts";
+import { Limits, type LocalDate, type Reminder, ReminderStatus } from "@household/contracts";
+import { CLOSED_WORD, reminderDayWords, type ReminderWhen } from "../rules/remind.ts";
 import { addLocalDays, localDate, localTime, longDate } from "../time.ts";
 import type { JobScope } from "./scope.ts";
 
@@ -8,7 +8,7 @@ import type { JobScope } from "./scope.ts";
  * to the house, or tapped Change time or Delete on it (PRV-1). Never on the app's own initiative.
  */
 
-const dayWords = (date: LocalDate, today: LocalDate) => (date === today ? "today" : date === addLocalDays(today, 1) ? "tomorrow" : longDate(date));
+const dayWords = reminderDayWords;
 
 /** "09:00 Wednesday 4 November: Check BoyBoy's nap", for asking which one. */
 const reminderLine = (r: Reminder, today: LocalDate) => `${r.time === null ? "" : `${r.time} `}${dayWords(r.date, today)}: ${r.text}`;
@@ -23,57 +23,51 @@ const CLOSED: Record<Exclude<ReminderStatus, "open">, string> = {
 export const closedSay = (status: ReminderStatus): string => (status === ReminderStatus.open ? "" : CLOSED[status]);
 
 type Closed = Reminder & { status: Exclude<ReminderStatus, "open"> };
-const isClosed = (r: Reminder): r is Closed => r.status !== ReminderStatus.open;
+export const isClosed = (r: Reminder): r is Closed => r.status !== ReminderStatus.open;
 
-/** A closed reminder's state, in a list of several. */
-const CLOSED_WORD: Record<Closed["status"], string> = {
-  [ReminderStatus.done]: "done",
-  [ReminderStatus.moved]: "on the Backlog",
-  [ReminderStatus.cancelled]: "cancelled",
-};
-
-/** What became of reminders that are no longer open, and that nothing was changed; short enough to be said whole. */
-function goneSay(rs: readonly Closed[], today: LocalDate): string {
+/**
+ * What became of reminders that are no longer open, short enough to be said whole. Alone, it says that
+ * nothing was changed; `besides` (others in the same ask were worked on) makes it one sentence to follow
+ * theirs, never saying nothing changed when something did.
+ */
+export function goneSay(rs: readonly Closed[], today: LocalDate, besides = false): string {
   const [one] = rs;
+  if (besides) return `Already ${rs.length === 1 && one !== undefined ? `${CLOSED_WORD[one.status]}, so not changed: ${reminderLine(one, today)}` : `off, so not changed: ${rs.map((r) => `${reminderLine(r, today)} (${CLOSED_WORD[r.status]})`).join("; ")}`}.`;
   if (rs.length === 1 && one !== undefined) return `${reminderLine(one, today)}. ${closedSay(one.status)} Nothing was changed.`;
   return `None of those is still on: ${rs.map((r) => `${reminderLine(r, today)} (${CLOSED_WORD[r.status]})`).join("; ")}. Nothing was changed.`;
 }
 
+/** What can read reminders: an actor's API (a tool) or the system's (the job, building the prompt). */
+type ReminderReader = {
+  upcomingReminders(input: { from: LocalDate; closed?: boolean }): Promise<Reminder[]>;
+  getReminder(input: { id: string }): Promise<Reminder | null>;
+};
+
+/** Soonest first: by day, then time (no time last), then when it was asked for. */
+const order = (r: Reminder) => `${r.date} ${r.time ?? "99:99"} ${r.createdAt} ${r.id}`;
+
 /**
- * The reminder they are looking at (the About ref), when it fits what they said ("that one" fits any).
- * HOU-177: open or not, it is the one they mean, so a closed one is answered for itself and the search
- * never goes on to some other open reminder in its place. null when there is no such reminder or it doesn't fit.
+ * HOU-174: the reminders a change or cancel can name, in the order the prompt numbers them: from today
+ * on, open and closed (HOU-177: so the house can say one is already done or cancelled, never offer
+ * another in its place), soonest first, at most `remindersListed`, always with the one this message is
+ * about. The prompt and the tools both build it here, so a number means the same reminder to both.
  */
-async function lookingAt(scope: JobScope, which: string, ref: string | null | undefined, today: LocalDate): Promise<{ reminder: Reminder } | { say: string } | null> {
-  if (ref?.startsWith("reminder:") !== true) return null;
-  const reminder = await scope.api.backlog.getReminder({ id: ref.slice("reminder:".length) });
-  if (reminder === null || matchReminders([reminder], which, today).length !== 1) return null;
-  return isClosed(reminder) ? { say: goneSay([reminder], today) } : { reminder };
+export async function remindersInView(backlog: ReminderReader, today: LocalDate, about: string | null): Promise<Reminder[]> {
+  const all = [...(await backlog.upcomingReminders({ from: today })), ...(await backlog.upcomingReminders({ from: today, closed: true }))];
+  // limit: remindersListed
+  const listed = all.toSorted((a, b) => order(a).localeCompare(order(b))).slice(0, Limits.remindersListed.value);
+  if (about?.startsWith("reminder:") !== true || listed.some((r) => `reminder:${r.id}` === about)) return listed;
+  const seen = await backlog.getReminder({ id: about.slice("reminder:".length) });
+  // limit: remindersListed
+  return seen === null ? listed : [...listed.slice(0, Limits.remindersListed.value - 1), seen];
 }
 
-/** The reminder a person means, or what to ask them instead. `ref` is the About ref when they said "this". */
-export async function findReminder(scope: JobScope, which: string, ref: string | null | undefined): Promise<{ reminder: Reminder } | { say: string }> {
-  const today = localDate(scope.rt.ports.clock.now(), scope.rt.timeZone);
-  const seen = await lookingAt(scope, which, ref, today);
-  if (seen !== null) return seen;
-  const open = await scope.api.backlog.upcomingReminders({ from: today });
-  const found = matchReminders(open, which, today);
-  const [only] = found;
-  if (found.length === 1 && only !== undefined) return { reminder: only };
-  if (found.length === 0) {
-    // HOU-177: the ones they named are already done, on the Backlog or cancelled: say so, never offer another
-    // in their place. Only when what they said names them ("that reminder" alone names none).
-    const closed = (await scope.api.backlog.upcomingReminders({ from: today, closed: true })).filter(isClosed);
-    const gone = matchReminders(closed, which, today);
-    // What they said picked these out (a day, a time or what it's about), or there is only the one.
-    const named = gone.length > 0 && (saysWhich(which) || closed.length === 1);
-    if (named) return { say: goneSay(gone, today) };
-  }
-  if (open.length === 0) return { say: "There are no reminders coming up." };
-  // Never a guess: several could match, or none does, so ask which.
-  const list = (found.length > 1 ? found : open).map((r) => reminderLine(r, today)).join("; ");
-  return { say: found.length > 1 ? `Which one? ${list}. Say its time or what it's about.` : `I couldn't tell which reminder you mean. Coming up: ${list}.` };
-}
+/** "07:30 Wednesday 4 November: Check BoyBoy's lunchtime nap; …": the open ones, for asking which. */
+export const openListWords = (listed: readonly Reminder[], today: LocalDate) =>
+  listed
+    .filter((r) => !isClosed(r))
+    .map((r) => reminderLine(r, today))
+    .join("; ");
 
 /** Today and tomorrow's screens, and any other day already planned, that showed or will show it. */
 export async function replanFor(scope: JobScope, dates: readonly LocalDate[]): Promise<void> {

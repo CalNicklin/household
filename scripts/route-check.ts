@@ -9,10 +9,11 @@ import { jobScope } from "../server/agent/scope.ts";
 import { loadEnv } from "../server/env.ts";
 import { parsePencil, pencilValue } from "../server/planner/pencil.ts";
 import { partStartHour } from "../server/rules/fit.ts";
+import { remindersListWords } from "../server/rules/remind.ts";
 import { guessTags } from "../server/rules/tags.ts";
 import { createRuntime } from "../server/runtime.ts";
 import { ensurePostgres } from "../server/testing/postgres.ts";
-import { atLocal } from "../server/time.ts";
+import { addLocalDays, atLocal, localDate } from "../server/time.ts";
 
 /**
  * HOU-148: send the routing phrases to the agent with a real model and record which tools it called.
@@ -43,12 +44,24 @@ let passed = 0;
 const PENCIL_ITEM = "Clean the garage fridge ready for collection by Friday lunchtime";
 const pencilRows: string[] = [];
 let pencilOk = false;
+// HOU-174: the reminders routing.json's change and cancel phrases name, really held and fresh for each
+// phrase (an earlier phrase may have moved or cancelled them), so the prompt's "Reminders coming up" line
+// and the tools number the same ones.
+const today = localDate(rt.ports.clock.now(), rt.timeZone);
+const priya = rt.as({ kind: ActorKind.person, person: "priya" }).backlog;
+const freshReminders = async (i: number) => [
+  await priya.remind({ text: "Ring the dentist", for: ["priya"], date: addLocalDays(today, 1), time: "10:00", createdVia: Channel.app, sourceMessage: `route-reminders-${i}`, index: 0 }),
+  await priya.remind({ text: "Check BoyBoy's lunchtime nap", for: ["priya"], date: addLocalDays(today, 2), time: "09:00", createdVia: Channel.app, sourceMessage: `route-reminders-${i}`, index: 1 }),
+];
 try {
   for (const [i, p] of phrases.entries()) {
     const scope = jobScope(rt, `route-${i}`, `route-msg-${i}`, "priya", Channel.app);
+    const inView = await freshReminders(i);
+    scope.remindersShown = inView.map((r) => r.id);
+    const reminders = remindersListWords(inView, today, null);
     let reply = "";
     try {
-      reply = (await new HouseAgent(scope).respond({ text: p.text, personName: "Priya", channel: Channel.app, about: null, memory: [], when: rt.ports.clock.now().toISOString() })).reply;
+      reply = (await new HouseAgent(scope).respond({ text: p.text, personName: "Priya", channel: Channel.app, about: null, memory: [], reminders, when: rt.ports.clock.now().toISOString() })).reply;
     } catch (e) {
       reply = `error: ${e instanceof Error ? e.message : String(e)}`;
     }

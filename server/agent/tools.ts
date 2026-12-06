@@ -3,6 +3,8 @@ import {
   ActionKind,
   type AnswerRoutinesInput,
   type BacklogTag,
+  type CancelRemindersInput,
+  type ChangeRemindersInput,
   type ChangeRoutinesInput,
   Channel,
   type DraftRoutinesInput,
@@ -12,6 +14,9 @@ import {
   type ModeKind as Mode,
   ModeKind,
   ModeLabel,
+  type Reminder,
+  type ReminderChangeFromWords,
+  type RemindFromWordsInput,
   type Routine,
   RoutineAnswer,
   type RoutineChangeFromWords,
@@ -19,8 +24,11 @@ import {
   zActionKind,
   zAnswerRoutinesInput,
   zBacklogTag,
+  zCancelRemindersInput,
+  zChangeRemindersInput,
   zChangeRoutinesInput,
   zDraftRoutinesInput,
+  zRemindFromWordsInput,
 } from "@household/contracts";
 import { z } from "zod";
 import { gatherFacts, oneThingCandidates } from "../planner/gather.ts";
@@ -28,12 +36,12 @@ import { placedWords, placeWeek } from "../planner/sessions.ts";
 import { inQuietHours } from "../rules/budget.ts";
 import { adultsOf, contextLine, eventsOn } from "../rules/day.ts";
 import { parseOrder } from "../rules/orders.ts";
-import { reminderFor, reminderWhen, retimeWhen } from "../rules/remind.ts";
+import { reminderFor, retimeFromWords, whenFromWords } from "../rules/remind.ts";
 import { changeFromWords, routineFromWords, routinesWords, routineTitles, routineWords, waitingSince } from "../rules/routine.ts";
 import { guessTags } from "../rules/tags.ts";
 import { dayIn, daysIn } from "../rules/when.ts";
 import { addLocalDays, atLocal, clock, localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
-import { cancelReminder, changeReminder, findReminder } from "./reminders.ts";
+import { cancelReminder, changeReminder, goneSay, isClosed, openListWords, remindersInView } from "./reminders.ts";
 import { respond, subjectFor } from "./respond.ts";
 import type { JobScope } from "./scope.ts";
 
@@ -43,9 +51,16 @@ const personDefaults = { quietStartHour: Limits.defaultQuietStartHour.value, qui
 
 const NOTHING_PRESSING = { title: "Nothing pressing today", why: "No rule, calendar entry or quick backlog job needs doing now." } as const;
 
+/** HOU-174: a later entry for the same reminder wins: its day if it gives one, and its time (clock, part of the day, minutes from now or none) whole. */
+function mergeChange(earlier: ReminderChangeFromWords | undefined, later: ReminderChangeFromWords): ReminderChangeFromWords {
+  const saysTime = later.clock !== undefined || later.partOfDay !== undefined || later.inMinutes !== undefined || later.noTime !== undefined;
+  if (earlier === undefined || saysTime) return { ...(earlier?.day === undefined ? {} : { day: earlier.day }), ...later };
+  return { ...earlier, ...later };
+}
+
 /**
  * HOU-177 (PRV-1): Done and Not now on a reminder are only ever a person's tap. By message, a reminder
- * changes only through change_reminder or cancel_reminder, which find the one the person named.
+ * changes only through change_reminders or cancel_reminders, which take the one the person named by its number.
  */
 export const TAP_A_REMINDER = "Nothing was changed: a reminder is done or put off by tapping it. Ask to change its time or cancel it instead.";
 
@@ -88,71 +103,151 @@ export function houseTools(scope: JobScope) {
   });
 
   /**
-   * CAP-10: a reminder someone asks for. The time and the people are read by rules (server/rules/remind.ts),
-   * never guessed by the model; it shows on Today, and messages the people named when it is due.
+   * CAP-10: a reminder someone asks for. The model reads when and who from their words into typed fields
+   * (contracts `zRemindFromWordsInput`); rules turn those into a day and time (server/rules/remind.ts)
+   * and find the people. It shows on Today, and messages the people named when it is due.
    */
   let reminders = 0;
   const remind = createTool({
     id: "remind",
-    description:
-      "A reminder someone asks for: 'remind me to…', 'remind us to… tonight', 'remind Tom to… at 8', 'don't let me forget to… tomorrow', 'remind us later'. `text` is the thing to do, in their words without 'remind me to'. `for` is who, as they said it: 'me', 'us', or names. `when` is the time as they said it ('tonight', 'at 8', 'tomorrow morning', 'later'), or leave it out. Never capture a reminder.",
-    inputSchema: z.object({ text: z.string().min(1), for: z.array(z.string()).optional(), when: z.string().nullable().optional() }),
-    execute: record("remind", async (input: { text: string; for?: string[] | undefined; when?: string | null | undefined }) => {
+    description: [
+      "Sets a reminder someone asks for: 'remind me to…', 'remind us to… tonight', 'remind Tom to… at 8', 'don't let me forget to… tomorrow', 'remind us later'. Never capture a reminder.",
+      "text is the thing to do in their words, without 'remind me to'. for is who: 'me', 'us' for every adult, or the adults' names.",
+      "Read when from their words into the fields: day (today, tomorrow, a weekday, or a date they named), clock (the hour and minutes as said, am or pm only if said), partOfDay (morning, midday, afternoon, evening, tonight), or inMinutes for 'in an hour'. Leave out what they didn't say: with nothing it is later today, on Today until the end of the day.",
+      "The house works out the time from these: 'at 8' with no am or pm is the next 8 o'clock still to come, 'tonight' is 20:00, 'morning' 09:00. It says what it set; a time already gone today is refused, and you ask for a later one.",
+    ].join(" "),
+    inputSchema: zRemindFromWordsInput,
+    inputExamples: [
+      { input: { text: "Call the dentist", day: "tomorrow", partOfDay: "morning" } },
+      { input: { text: "Put the bins out", for: ["us"], partOfDay: "tonight", clock: { hour: 8 } } },
+      { input: { text: "Check BoyBoy's lunchtime nap", day: "wed", clock: { hour: 7, minute: 30 } } },
+      { input: { text: "Take the washing out", inMinutes: 60 } },
+    ],
+    execute: record("remind", async (input: RemindFromWordsInput) => {
       const index = reminders++;
       const now = rt.ports.clock.now();
       const date = today();
       const people = await rt.system("remind").household.people();
       const who = reminderFor(input.for ?? ["me"], scope.person, people);
       const others = adultsOf(people).map((p) => p.name);
-      if (who.unknown.length > 0 || who.ids.length === 0) return { set: false, say: `Who should I remind? I can remind ${others.join(", ").replace(/, ([^,]*)$/, " or $1")}, or "us" for everyone.` };
-      const when = reminderWhen(input.when ?? null, now, tz);
-      if (when === null) return { set: false, say: `Which day do you mean? I couldn't tell from "${input.when ?? ""}".` };
+      if (who.unknown.length > 0 || who.ids.length === 0) return { set: false, error: `Not one of the house's adults: ${who.unknown.join(", ")}.`, say: `Who should I remind? I can remind ${others.join(", ").replace(/, ([^,]*)$/, " or $1")}, or "us" for everyone.` };
+      const when = whenFromWords(input, now, tz);
+      if (when === null) return { set: false, error: "That clock time can't be: an hour from 1 to 12 with am or pm, or 0 to 23 without.", say: "What time should it be?" };
       if (when.date < date || (when.date === date && when.time !== null && when.time <= localTime(now, tz)))
-        return { set: false, say: `${when.time ?? "That"} has already gone today. Say a later time, or tomorrow.` };
+        return { set: false, error: `${when.time ?? "That"} has already gone today; nothing was set.`, say: `${when.time ?? "That"} has already gone today. Say a later time, or tomorrow.` };
       const reminder = await api.backlog.remind({ text: input.text, for: who.ids, date: when.date, time: when.time, createdVia: scope.channel, sourceMessage: scope.messageId, index });
       for (const d of [date, addLocalDays(date, 1)]) if (d <= reminder.date && !scope.effects.replan.includes(d)) scope.effects.replan.push(d);
       const names = reminder.for.map((id) => (id === scope.person ? "you" : (people.find((p) => p.id === id)?.name ?? id)));
       const whom = names.length <= 1 ? (names[0] ?? "you") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
       const day = reminder.date === date ? "today" : reminder.date === addLocalDays(date, 1) ? "tomorrow" : longDate(reminder.date);
-      if (reminder.time === null) return { set: true, id: reminder.id, say: `I'll remind ${whom}: ${reminder.text}. ${day === "today" ? "It's on Today for the rest of the day." : `It'll be on the home screen ${day}.`}` };
-      return { set: true, id: reminder.id, say: `I'll remind ${whom} at ${reminder.time} ${day}: ${reminder.text}.` };
+      if (reminder.time === null) return { set: true, id: reminder.id, date: reminder.date, time: null, say: `I'll remind ${whom}: ${reminder.text}. ${day === "today" ? "It's on Today for the rest of the day." : `It'll be on the home screen ${day}.`}` };
+      return { set: true, id: reminder.id, date: reminder.date, time: reminder.time, say: `I'll remind ${whom} at ${reminder.time} ${day}: ${reminder.text}.` };
     }),
   });
 
-  /**
-   * HOU-174: move, re-time or cancel a reminder, only when a person asks to (PRV-1). Which one is read
-   * by rules from what they said; several that could match means asking, never guessing.
-   */
-  const whichReminder = z
-    .string()
-    .describe("Which reminder, in their words: 'the BoyBoy reminder', 'the 9 o'clock one', 'Wednesday's reminder', 'that one'.");
-  const aboutRef = z.string().nullable().optional().describe("The About ref, when they mean the thing they are looking at ('this', 'that one').");
   // PRV-1: an email carries words someone else wrote (an order, a forward), never the person's own ask,
   // so no email changes or cancels a reminder.
   const fromEmail = () => scope.channel === Channel.email;
-  const changeReminderTool = createTool({
-    id: "change_reminder",
-    description:
-      "Only when someone explicitly asks to move, re-time or change an existing reminder: 'make the BoyBoy reminder 7:30', 'move that reminder to Thursday', 'make it earlier, 730'. `when` is the new time or day as they said it. Never on your own initiative, and never set a second reminder instead.",
-    inputSchema: z.object({ which: whichReminder, ref: aboutRef, when: z.string().min(1) }),
-    execute: record("change_reminder", async (input: { which: string; ref?: string | null | undefined; when: string }) => {
-      if (fromEmail()) return { changed: false, say: "" };
-      const found = await findReminder(scope, input.which, input.ref);
-      if ("say" in found) return { changed: false, say: found.say };
-      const when = retimeWhen(input.when, found.reminder, rt.ports.clock.now(), tz);
-      if (when === null) return { changed: false, say: `What time should it be? I couldn't tell from "${input.when}".` };
-      return changeReminder(scope, found.reminder, when);
+  /** HOU-174: the reminders the prompt numbered for this message, and the asking sentence when a number isn't one of them. */
+  const listed = async (): Promise<(Reminder | undefined)[]> => {
+    const shown = scope.remindersShown;
+    if (shown === null) return remindersInView(api.backlog, today(), scope.about);
+    // As they are now (one may have been done or cancelled since), in the prompt's numbering.
+    return Promise.all(shown.map(async (id) => (await api.backlog.getReminder({ id })) ?? undefined));
+  };
+  const notListed = (numbers: readonly number[], all: readonly (Reminder | undefined)[]) => {
+    const open = all.flatMap((r) => (r === undefined || isClosed(r) ? [] : [r]));
+    return {
+      error: `No reminder numbered ${numbers.join(", ")} is in 'Reminders coming up', so nothing was done for ${numbers.length === 1 ? "it" : "them"}. Ask which one they mean.`,
+      say: open.length > 0 ? `I couldn't tell which reminder you mean. Coming up: ${openListWords(open, today())}.` : "There are no reminders coming up.",
+    };
+  };
+
+  /**
+   * HOU-174: move, re-time or cancel reminders, only when a person asks to (PRV-1). The model names each
+   * by its number in "Reminders coming up" and reads the new day or time into typed fields; rules give
+   * the time. One already done or cancelled is said so, and nothing else is changed in its place.
+   */
+  const changeRemindersTool = createTool({
+    id: "change_reminders",
+    description: [
+      "Only when someone explicitly asks to move, re-time or change reminders they have: 'make the BoyBoy reminder 7:30', 'move that reminder to Thursday', 'make it earlier, 730'. Never on your own initiative, and never set a second reminder instead.",
+      "Name each by its number in 'Reminders coming up' (the one marked (About) for 'this' or 'that one'), and give only what changes: a day alone keeps its time, a time alone keeps its day, noTime takes its time off.",
+      "If you can't tell which one they mean, or several fit, ask them which instead of calling this. One marked done, on the Backlog or cancelled is said so, and nothing is changed.",
+    ].join(" "),
+    inputSchema: zChangeRemindersInput,
+    inputExamples: [
+      { input: { changes: [{ reminder: 2, clock: { hour: 7, minute: 30 } }] } },
+      { input: { changes: [{ reminder: 1, day: "thu" }] } },
+      { input: { changes: [{ reminder: 3, day: "tomorrow", partOfDay: "morning" }, { reminder: 4, noTime: true }] } },
+    ],
+    execute: record("change_reminders", async (input: ChangeRemindersInput) => {
+      if (fromEmail()) return { changed: [], say: "" };
+      const all = await listed();
+      // Two entries for one reminder are one change: worked out apart, the second would undo the first.
+      const merged: ChangeRemindersInput["changes"] = [];
+      for (const c of input.changes) {
+        const i = merged.findIndex((m) => m.reminder === c.reminder);
+        if (i === -1) merged.push(c);
+        else merged[i] = mergeChange(merged[i], c);
+      }
+      const unknown = merged.filter((c) => all[c.reminder - 1] === undefined).map((c) => c.reminder);
+      if (unknown.length > 0 && unknown.length === merged.length) return { changed: [], ...notListed(unknown, all) };
+      const says: string[] = [];
+      const changed: { reminder: number; changed: boolean }[] = [];
+      const gone: Parameters<typeof goneSay>[0][number][] = [];
+      for (const c of merged) {
+        const r = all[c.reminder - 1];
+        if (r === undefined) continue;
+        if (isClosed(r)) {
+          gone.push(r);
+          continue;
+        }
+        const { reminder: n, ...when } = c;
+        const to = retimeFromWords(when, r, rt.ports.clock.now(), tz);
+        if (to === null) {
+          says.push(`What time should "${r.text}" be?`);
+          changed.push({ reminder: n, changed: false });
+          continue;
+        }
+        const result = await changeReminder(scope, r, to);
+        says.push(result.say);
+        changed.push({ reminder: n, changed: result.changed });
+      }
+      if (gone.length > 0) says.push(goneSay(gone, today(), says.length > 0));
+      const missed = unknown.length === 0 ? {} : { error: notListed(unknown, all).error };
+      return { changed, ...missed, say: says.join(" ") };
     }),
   });
-  const cancelReminderTool = createTool({
-    id: "cancel_reminder",
-    description: "Only when someone explicitly asks to cancel, delete or stop an existing reminder: 'cancel the 9 o'clock BoyBoy reminder', 'delete that reminder', 'I don't need the dentist reminder'. Never on your own initiative.",
-    inputSchema: z.object({ which: whichReminder, ref: aboutRef }),
-    execute: record("cancel_reminder", async (input: { which: string; ref?: string | null | undefined }) => {
-      if (fromEmail()) return { cancelled: false, say: "" };
-      const found = await findReminder(scope, input.which, input.ref);
-      if ("say" in found) return { cancelled: false, say: found.say };
-      return cancelReminder(scope, found.reminder);
+  const cancelRemindersTool = createTool({
+    id: "cancel_reminders",
+    description: [
+      "Only when someone explicitly asks to cancel, delete or stop reminders they have: 'cancel the 9 o'clock BoyBoy reminder', 'delete that reminder', 'I don't need the dentist reminder'. Never on your own initiative.",
+      "Name each by its number in 'Reminders coming up' (the one marked (About) for 'this' or 'that one'). If you can't tell which they mean, or several fit, ask them instead of calling this.",
+    ].join(" "),
+    inputSchema: zCancelRemindersInput,
+    inputExamples: [{ input: { reminders: [1] } }, { input: { reminders: [2, 3] } }],
+    execute: record("cancel_reminders", async (input: CancelRemindersInput) => {
+      if (fromEmail()) return { cancelled: [], say: "" };
+      const all = await listed();
+      const numbers = [...new Set(input.reminders)];
+      const unknown = numbers.filter((n) => all[n - 1] === undefined);
+      if (unknown.length === numbers.length) return { cancelled: [], ...notListed(unknown, all) };
+      const chosen = numbers.flatMap((n) => {
+        const r = all[n - 1];
+        return r === undefined ? [] : [{ n, r }];
+      });
+      const closed = chosen.map((c) => c.r).filter(isClosed);
+      const says: string[] = [];
+      const cancelled: number[] = [];
+      for (const { n, r } of chosen.filter((c) => !isClosed(c.r))) {
+        const result = await cancelReminder(scope, r);
+        says.push(result.say);
+        if (result.cancelled) cancelled.push(n);
+      }
+      if (closed.length > 0) says.push(goneSay(closed, today(), says.length > 0));
+      const missed = unknown.length === 0 ? {} : { error: notListed(unknown, all).error };
+      return { cancelled, ...missed, say: says.join(" ") };
     }),
   });
 
@@ -252,8 +347,8 @@ export function houseTools(scope: JobScope) {
 
   const respondTool = createTool({
     id: "respond",
-    description: "Done, not today, snooze or accept on something on the screen, by its ref. Never on a reminder: use change_reminder or cancel_reminder when someone asks.",
-    // HOU-174: a reminder's Change time and Delete are a person's tap, or change_reminder / cancel_reminder; never this.
+    description: "Done, not today, snooze or accept on something on the screen, by its ref. Never on a reminder: use change_reminders or cancel_reminders when someone asks.",
+    // HOU-174: a reminder's Change time and Delete are a person's tap, or change_reminders / cancel_reminders; never this.
     inputSchema: z.object({ ref: z.string(), action: zActionKind.exclude([ActionKind.retime, ActionKind.cancel]), value: z.string().nullable().optional() }),
     execute: record("respond", async (input: { ref: string; action: ActionKind; value?: string | null | undefined }) => {
       if (input.ref.startsWith("reminder:")) return { say: TAP_A_REMINDER };
@@ -498,8 +593,8 @@ export function houseTools(scope: JobScope) {
     draft_routines: draftRoutines,
     change_routines: changeRoutines,
     answer_routines: answerRoutines,
-    change_reminder: changeReminderTool,
-    cancel_reminder: cancelReminderTool,
+    change_reminders: changeRemindersTool,
+    cancel_reminders: cancelRemindersTool,
     shop,
     add_to_list: addToList,
     set_mode: setMode,

@@ -1,0 +1,75 @@
+{
+  "about": "CAP-10/HOU-174 evals for `pnpm eval`: reminders set, moved and cancelled by message, with a real model, graded on the reminders the person has at the end. `dev` cases may be looked at while changing the agent; `held-out` cases are only run to check a change, never used to word the instructions or tools. `text` is a pattern matched case-insensitively against the reminder's words. Monday 2 November 2026 at 14:00 in London is 2026-11-02T14:00:00Z; each message is a minute after the last.",
+  "cases": [
+    {
+      "id": "cal-boyboy",
+      "set": "dev",
+      "source": "Cal's real messages of 2 November (HOU-174, HOU-177): a reminder for Wednesday morning, then his phone-typed ask to make it earlier. Once this set a second reminder instead of moving the first.",
+      "person": "tom",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [
+        { "text": "remind me on Wednesday morning to check BoyBoy's lunchtime nap" },
+        { "text": "BoyBoy reminder on Wesnday 4th should be earlier than 9 - mak eit 730" }
+      ],
+      "expect": {
+        "reminders": [{ "text": "boyboy", "date": "2026-11-04", "time": "07:30", "for": ["tom"], "status": "open" }],
+        "onlyTheseReminders": true
+      }
+    },
+    {
+      "id": "bins-for-tom",
+      "set": "dev",
+      "source": "A reminder for someone else, with a clock time and tonight.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "remind Tom to put the bins out at 8 tonight" }],
+      "expect": {
+        "reminders": [{ "text": "bins", "date": "2026-11-02", "time": "20:00", "for": ["tom"], "status": "open" }],
+        "onlyTheseReminders": true
+      }
+    },
+    {
+      "id": "dentist-make-it-11",
+      "set": "held-out",
+      "source": "Written for the held-out set: a reminder, then a new time with no word for which one.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "remind me to call the dentist tomorrow morning" }, { "text": "actually make it 11" }],
+      "expect": {
+        "reminders": [{ "text": "dentist", "date": "2026-11-03", "time": "11:00", "status": "open" }],
+        "onlyTheseReminders": true
+      }
+    },
+    {
+      "id": "cancel-window-cleaner",
+      "set": "held-out",
+      "source": "Written for the held-out set: two reminders, then one cancelled by what it's about.",
+      "person": "priya",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [
+        { "text": "remind us to pay the window cleaner on Friday" },
+        { "text": "and remind me to book swimming lessons on Thursday at 6pm" },
+        { "text": "don't need the window cleaner one any more, cancel it" }
+      ],
+      "expect": {
+        "reminders": [
+          { "text": "window cleaner", "date": "2026-11-06", "status": "cancelled" },
+          { "text": "swimming", "date": "2026-11-05", "time": "18:00", "for": ["priya"], "status": "open" }
+        ],
+        "onlyTheseReminders": true
+      }
+    },
+    {
+      "id": "bread-in-two-hours",
+      "set": "held-out",
+      "source": "Written for the held-out set: a reminder counted from now.",
+      "person": "tom",
+      "at": "2026-11-02T14:00:00Z",
+      "turns": [{ "text": "don't let me forget to take the bread out in 2 hours" }],
+      "expect": {
+        "reminders": [{ "text": "bread", "date": "2026-11-02", "time": "16:01", "status": "open" }],
+        "onlyTheseReminders": true
+      }
+    }
+  ]
+}
