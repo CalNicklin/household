@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zLocalTime } from "./domain.ts";
-import { ActionKind, zBacklogTag, zMeridiem, zModeKind, zPartOfDay, zReminderDay, zRoutineCondition, zWeekday } from "./enums.ts";
+import { ActionKind, zBacklogTag, zContactRole, zMeridiem, zModeKind, zPartOfDay, zReminderDay, zRoutineCondition, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 
 type ValueOf<T> = T[keyof T];
@@ -161,6 +161,12 @@ export const zRoutineAttrs = z.object({ conditions: z.array(zRoutineCondition).m
 export const zDeliveryAttrs = z.object({
   shop: z.string().trim().min(1).max(60).describe("The shop's name: 'Screwfix', 'Ocado'."),
   needsSomeoneIn: z.boolean().optional().describe("true when someone must be in to take it (to sign for it, or a supermarket delivery)."),
+});
+
+/** GT-20 / GT-22: a contact's own fields: their role, and what that role keeps. */
+export const zContactAttrs = z.object({
+  role: zContactRole.optional().describe("sitter for a babysitter; other for anyone else. Only when they said what the person is."),
+  freeDays: z.array(zWeekday).max(7).optional().describe("A sitter's usual free weekdays, only when they said: 'free Tuesdays and Fridays' = ['tue', 'fri']."),
 });
 
 // limit: inView

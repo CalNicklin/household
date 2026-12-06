@@ -149,11 +149,13 @@ export type ChangeRoutinesInput = z.infer<typeof zChangeRoutinesInput>;
 export type AnswerRoutinesInput = { answer: z.infer<typeof zRoutineAnswer> };
 export const zAnswerRoutinesInput = z.object({ answer: zRoutineAnswer.describe("save: they said yes ('yes', 'save them', 'looks good'). discard: they said no ('no', 'forget it', 'not these').") });
 
-/** RTN-1: the routines the house understood from one message, kept as drafts until their owner saves them. */
+/** RTN-1: one routine the house understood from a message, kept as a draft until its owner saves it; `index` is its position among that message's (HOU-148). */
+// limit: routinesPerMessage
 export const zRoutineDraftInput = z.object({
-  routines: z.array(zRoutineParts).min(1),
+  routine: zRoutineParts,
   createdVia: zChannel,
   sourceMessage: z.string(),
+  index: z.number().int().min(0).max(Limits.routinesPerMessage.value - 1),
 });
 /**
  * RTN-1: a change to one part of a routine still waiting to be saved, said in the chat ("make it four

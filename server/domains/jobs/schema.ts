@@ -36,7 +36,7 @@ export const jobs = pgTable("jobs", {
   outputTokens: integer("output_tokens").notNull().default(0),
   costMicros: integer("cost_micros").notNull().default(0),
   durationMs: integer("duration_ms").notNull().default(0),
-  toolCalls: jsonb("tool_calls").$type<{ tool: string; input: unknown; output: unknown }[]>().notNull().default([]),
+  toolCalls: jsonb("tool_calls").$type<{ tool: string; kind?: string | undefined; input: unknown; output: unknown }[]>().notNull().default([]),
   error: text("error"),
   createdAt: createdAt(),
 });

@@ -424,29 +424,30 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
       }),
 
     /**
-     * RTN-1: the routines one message asked for, as drafts for the person who sent it. As with a capture
-     * (PRV-1), a job may draft them only from that person's own message; a retried job finds them again.
+     * RTN-1: one routine a message asked for, as a draft for the person who sent it, at its position among
+     * that message's (HOU-148: a retried job finds it again). As with a capture (PRV-1), a job may draft
+     * it only from that person's own message.
      */
-    draftRoutines: actorProcedure
+    draftRoutine: actorProcedure
       .input(zRoutineDraftInput)
-      .output(z.array(zRoutine))
+      .output(zRoutine)
       .mutation(async ({ ctx, input }) => {
         const owner = actingPerson(ctx.actor);
         if (owner === null) forbid("PRV-1: a routine must be asked for by a person");
         if (ctx.actor.kind === ActorKind.agent && ctx.actor.message !== input.sourceMessage) forbid("PRV-1: a job can only draft routines from the message it is handling");
-        const existing = await db.select().from(schema.routines).where(eq(schema.routines.sourceMessage, input.sourceMessage)).orderBy(asc(schema.routines.position));
-        if (existing.length > 0) return existing.map(toRoutine);
+        const existing = await db.query.routines.findFirst({ where: and(eq(schema.routines.sourceMessage, input.sourceMessage), eq(schema.routines.position, input.index)) });
+        if (existing !== undefined) return toRoutine(existing);
+        const r = input.routine;
         // A new ask replaces any of this person's routines still waiting from an earlier one: only the
         // latest reading is waiting for a yes, and nothing unanswered is ever saved.
-        const rows = await db.transaction(async (tx) => {
+        const [row] = await db.transaction(async (tx) => {
           await tx
             .update(schema.routines)
             .set({ status: RoutineStatus.discarded })
-            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft)));
+            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft), ne(schema.routines.sourceMessage, input.sourceMessage)));
           return tx
-          .insert(schema.routines)
-          .values(
-            input.routines.map((r, position) => ({
+            .insert(schema.routines)
+            .values({
               owner,
               title: r.title,
               timesPerWeek: r.timesPerWeek,
@@ -455,14 +456,14 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
               days: [...new Set(r.days)],
               createdVia: input.createdVia,
               sourceMessage: input.sourceMessage,
-              position,
+              position: input.index,
               createdAt: ctx.now,
-            })),
-          )
-          .returning();
+            })
+            .returning();
         });
+        if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");
-        return rows.sort((a, b) => a.position - b.position).map(toRoutine);
+        return toRoutine(row);
       }),
 
     /** RTN-3: every saved routine, for placing a week's sessions. */

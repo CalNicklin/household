@@ -2,14 +2,14 @@ import { DBOS } from "@dbos-inc/dbos-sdk";
 import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, Limits, type TimerKind } from "@household/contracts";
 import { type AgentResult, HouseAgent } from "../agent/agent.ts";
 import { isKeyRefused } from "../agent/model.ts";
-import { remindersInView } from "../agent/reminders.ts";
-import { type Effects, emptyEffects, type JobScope, jobScope, type ToolCall } from "../agent/scope.ts";
-import { subjectFor } from "../agent/respond.ts";
+import { type Effect, Effects } from "../agent/effects.ts";
+import { houseRegistry } from "../agent/handlers/index.ts";
+import { buildInView, inViewWords } from "../agent/in-view.ts";
+import { keep } from "../agent/run.ts";
+import { jobScope, type ToolCall } from "../agent/scope.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
 import { chatHistory, type ChatTurn, notKept, shownInChat } from "../rules/history.ts";
-import { remindersListWords } from "../rules/remind.ts";
-import { waitingRoutinesWords, waitingSince } from "../rules/routine.ts";
 import { localDate, localTime, longDate, startOfLocalDay } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { modelKeyOf } from "./model-key.ts";
@@ -25,7 +25,7 @@ type Meta = {
   calendarChange: boolean;
 };
 
-type AgentStep = AgentResult & { effects: Effects; toolCalls: ToolCall[] };
+type AgentStep = AgentResult & { effects: Effect[]; toolCalls: ToolCall[] };
 
 /** PLT-12: what the house says when its AI provider refuses its key, instead of failing quietly. */
 const MODEL_KEY_REFUSED = "I can't think right now: the AI provider refused the house's key. An adult can put in a new one under Settings, then send this again.";
@@ -69,32 +69,8 @@ function heldPhoto(m: Pick<InboundMessage, "attachments" | "dedupeKey">): HeldPh
   return jobRuntime().photos.get(m.dedupeKey) ?? LOST;
 }
 
-/** RTN-1: routines read back (since the start of yesterday) and not yet saved, so "yes" or "make it four times a week" is about them. */
-async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<string | null> {
-  if (meta.person === null || meta.channel === Channel.email) return null;
-  const rt = jobRuntime();
-  const all = await rt.system("job").backlog.pendingRoutines({ owner: meta.person, since: waitingSince(localDate(now, rt.timeZone), rt.timeZone) });
-  // A retried job's own drafts aren't waiting for it: it asked for them (the tools agree, RTN-1).
-  const waiting = all.filter((r) => r.sourceMessage !== messageId);
-  return waiting.length === 0 ? null : waitingRoutinesWords(waiting);
-}
-
 /** CAP-10: the day as words and as a date, and the house's own time, so a day or time read from words is right. */
 const houseTime = (now: Date, timeZone: string) => `${longDate(localDate(now, timeZone))} (${localDate(now, timeZone)}), ${localTime(now, timeZone)}`;
-
-/**
- * HOU-174: the reminders a change or cancel can name, numbered as the tools take them; never for an email
- * (PRV-1). The ref this message is about goes on the scope, so "this reminder" is always in the list.
- */
-async function remindersWords(scope: JobScope, meta: Meta, now: Date, about: { ref: string } | null): Promise<string | null> {
-  scope.about = about === null ? null : about.ref;
-  if (meta.person === null || meta.channel === Channel.email) return null;
-  const rt = jobRuntime();
-  const today = localDate(now, rt.timeZone);
-  const listed = await remindersInView(rt.system("job").backlog, today, scope.about);
-  scope.remindersShown = listed.map((r) => r.id);
-  return listed.length === 0 ? null : remindersListWords(listed, today, scope.about);
-}
 
 /**
  * MOM-10: everything this person and the house said in the app today, before this message, so the
@@ -129,30 +105,29 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     const words = text !== "" ? text : audio?.kind === AttachmentKind.audio ? audio.transcript : "";
     const refAttachment = m?.attachments.find((a) => a.kind === AttachmentKind.ref);
     const now = rt.ports.clock.now();
-    const about = refAttachment?.kind === AttachmentKind.ref ? { ref: refAttachment.ref, title: await subjectFor(scope, refAttachment.ref, localDate(now, rt.timeZone)) } : null;
+    // GT-4: what they can name right now, numbered once for the prompt and the tools; the card they replied to is marked (About).
+    scope.about = refAttachment?.kind === AttachmentKind.ref ? refAttachment.ref : null;
+    const registry = houseRegistry();
+    const inView = inViewWords(await buildInView(scope, registry));
     const people = await rt.system("job").household.people();
     const personName = people.find((p) => p.id === meta.person)?.name ?? "someone";
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
-    const waiting = await waitingWords(meta, messageId, now);
-    const reminders = await remindersWords(scope, meta, now, about);
     const earlier = await earlierToday(meta, messageId, now);
     result = await orKeyRefused(() => agent.respond({
       earlier,
       text: words,
       personName,
       channel: meta.channel,
-      about,
+      inView,
       memory,
       photo,
-      waiting,
-      reminders,
       when: houseTime(now, rt.timeZone),
     }));
-    if (meta.person !== null && meta.channel !== Channel.email && words !== "") scope.effects.remember.push(`Said: "${words}"`);
+    if (meta.person !== null && meta.channel !== Channel.email && words !== "") keep(scope, [Effects.remember(`Said: "${words}"`)]);
   }
   // PRV-3: an email's words never leave the step; only the shop and date recorded by the tool remain.
-  const toolCalls = meta.channel === Channel.email ? scope.toolCalls.map((c) => ({ tool: c.tool, input: "[email]", output: c.output })) : scope.toolCalls;
+  const toolCalls = meta.channel === Channel.email ? scope.toolCalls.map((c) => ({ tool: c.tool, kind: c.kind, input: "[email]", output: c.output })) : scope.toolCalls;
   return { ...result, effects: scope.effects, toolCalls };
 }
 
@@ -201,11 +176,11 @@ async function handleMessageImpl(messageId: string): Promise<void> {
         { name: "calendar-sync" },
       );
       // CH-6: only the days the change touched are re-planned.
-      const effects = emptyEffects();
       const today = localDate(rt.ports.clock.now(), rt.timeZone);
-      effects.replan = changed.changedDates.filter((d) => d >= today);
+      const days = changed.changedDates.filter((d) => d >= today);
       // HOU-149: the first sync connects the calendar, which today's "Getting started" cards talk about.
-      if (changed.firstSync && !effects.replan.includes(today)) effects.replan.unshift(today);
+      if (changed.firstSync && !days.includes(today)) days.unshift(today);
+      const effects = days.map(Effects.replan);
       const applied = await applyEffects(jobId, effects, null);
       usage = { inputTokens: applied.inputTokens, outputTokens: applied.outputTokens, costMicros: applied.costMicros };
       toolCalls = [{ tool: "calendar-sync", input: {}, output: { changedDates: changed.changedDates } }, ...replanRecords(applied.replanFailures)];

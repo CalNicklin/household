@@ -1,7 +1,7 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
-import { Limits, type LocalDate, type LongStep, zLongStep, zLongStepReport } from "@household/contracts";
+import { Limits, type LocalDate, type LongStep, type NotifyInput, zLongStep, zLongStepReport } from "@household/contracts";
 import { longStepKey, runLongStep } from "../agent/long-steps.ts";
-import type { Effects } from "../agent/scope.ts";
+import { type Effect, replanned } from "../agent/effects.ts";
 import { messageSitter, notify } from "../notify/notify.ts";
 import { longDate } from "../time.ts";
 import { jobRuntime } from "./context.ts";
@@ -12,16 +12,21 @@ type Usage = { inputTokens: number; outputTokens: number; costMicros: number };
 /** HOU-170: a re-plan that failed, for the job's record; it is being retried in the background. */
 export type ReplanFailure = { date: LocalDate; error: string };
 
+/** Effects of one type, in the order they were returned. */
+const ofType = <T extends Effect["type"]>(effects: readonly Effect[], type: T) => effects.filter((e): e is Extract<Effect, { type: T }> => e.type === type);
+
 /**
- * Durable follow-through: re-plans, child workflows, messages. Each is its own checkpointed step.
- * The one path every tool's effects take, a long step's included, so their cost lands on `jobId`.
+ * GT-15: the one runner. Durable follow-through: re-plans, child workflows, messages. Each is its own
+ * checkpointed step. The one path every handler's effects take, a long step's included, so their cost
+ * lands on `jobId`. Applied by kind, in the order the house has always done them.
  */
-export async function applyEffects(jobId: string, effects: Effects, person: string | null, trigger = `job:${jobId}`): Promise<Usage & { replanFailures: ReplanFailure[] }> {
+export async function applyEffects(jobId: string, effects: readonly Effect[], person: string | null, trigger = `job:${jobId}`): Promise<Usage & { replanFailures: ReplanFailure[] }> {
   const rt = jobRuntime();
   const totals = { inputTokens: 0, outputTokens: 0, costMicros: 0, replanFailures: [] as ReplanFailure[] };
-  for (const c of effects.closeRefs) await DBOS.runStep(async () => rt.system("PRO-9").jobs.closeNotificationsForRef(c), { name: `close:${c.ref}` });
-  for (const n of effects.notify) await DBOS.runStep(async () => notify(rt, n, jobId), { name: `notify:${n.key}` });
-  for (const s of effects.sitterAsk)
+  for (const c of ofType(effects, "closeRef")) await DBOS.runStep(async () => rt.system("PRO-9").jobs.closeNotificationsForRef({ ref: c.ref, status: c.status }), { name: `close:${c.ref}` });
+  const notes: NotifyInput[] = ofType(effects, "notify").map((n) => n.notify);
+  for (const n of notes) await DBOS.runStep(async () => notify(rt, n, jobId), { name: `notify:${n.key}` });
+  for (const s of ofType(effects, "sitterAsk"))
     await DBOS.runStep(
       async () => {
         const people = await rt.system("sitter").household.people();
@@ -31,7 +36,7 @@ export async function applyEffects(jobId: string, effects: Effects, person: stri
       { name: `sitter:${s.sitter}:${s.date}` },
     );
   // RTN-4: sessions just placed go on their owners' calendars; one that can't is tried again within the hour.
-  if (effects.sessionsToCalendar)
+  if (ofType(effects, "sessionsToCalendar").length > 0)
     await DBOS.runStep(
       async () => {
         try {
@@ -42,8 +47,8 @@ export async function applyEffects(jobId: string, effects: Effects, person: stri
       },
       { name: "sessions-to-calendar" },
     );
-  if (person !== null) for (const [i, m] of effects.remember.entries()) await DBOS.runStep(async () => rt.ports.memory.retain({ household: rt.env.HOUSEHOLD_ID, person }, m), { name: `remember:${i}` });
-  const dates: LocalDate[] = [...new Set(effects.replan)];
+  if (person !== null) for (const [i, m] of ofType(effects, "remember").entries()) await DBOS.runStep(async () => rt.ports.memory.retain({ household: rt.env.HOUSEHOLD_ID, person }, m.text), { name: `remember:${i}` });
+  const dates: LocalDate[] = replanned(effects);
   for (const date of dates) {
     // HOU-170: what the tools did stands whatever happens here. A failed re-plan is recorded on the
     // job and tried again in the background; the hourly timer re-plans today in any case.
@@ -60,7 +65,7 @@ export async function applyEffects(jobId: string, effects: Effects, person: stri
     }
   }
   // PLT-10: long tool calls are child workflows. They report back to this job; the coordinator never waits.
-  for (const s of effects.long) await DBOS.startWorkflow(longToolCall, { workflowID: `${jobId}:${s.tool}:${longStepKey(s)}` })(s, jobId, person);
+  for (const { step: s } of ofType(effects, "long")) await DBOS.startWorkflow(longToolCall, { workflowID: `${jobId}:${s.tool}:${longStepKey(s)}` })(s, jobId, person);
   return totals;
 }
 

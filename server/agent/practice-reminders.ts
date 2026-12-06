@@ -59,22 +59,19 @@ export function changeFromPhrase(phrase: string, today: LocalDate): Omit<Reminde
   return noTime ? { ...when, noTime: true } : when;
 }
 
-/** One reminder in the prompt's "Reminders coming up" line, as the practice model reads it back. */
+/** One reminder In view, as the practice model reads it back. */
 export type ListedReminder = { n: number; dayWords: string; date: LocalDate; time: string | null; text: string; closed: boolean; about: boolean };
 
-/** "1. Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap (cancelled) (About); 2. …" → the reminders listed. */
-export function listedReminders(line: string | null): ListedReminder[] {
-  if (line === null) return [];
+/** The reminders In view: "Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's nap (cancelled)", by number. */
+export function listedReminders(items: readonly { n: number; line: string; about: boolean }[]): ListedReminder[] {
   const out: ListedReminder[] = [];
-  for (const item of line.split(/;\s*(?=\d+\.\s)/)) {
-    const m = /^(\d+)\.\s+(.+?) \((\d{4}-\d{2}-\d{2})\)(?: at (\d{2}:\d{2}))?: (.*)$/.exec(item.trim());
-    if (m?.[1] === undefined || m[2] === undefined || m[3] === undefined || m[5] === undefined) continue;
-    let text = m[5];
-    const about = text.endsWith(" (About)");
-    if (about) text = text.slice(0, -" (About)".length);
+  for (const item of items) {
+    const m = /^(.+?) \((\d{4}-\d{2}-\d{2})\)(?: at (\d{2}:\d{2}))?: (.*)$/.exec(item.line.trim());
+    if (m?.[1] === undefined || m[2] === undefined || m[4] === undefined) continue;
+    let text = m[4];
     const closed = / \((?:done|on the Backlog|cancelled)\)$/.exec(text);
     if (closed !== null) text = text.slice(0, closed.index);
-    out.push({ n: Number(m[1]), dayWords: m[2], date: m[3], time: m[4] ?? null, text, closed: closed !== null, about });
+    out.push({ n: item.n, dayWords: m[1], date: m[2], time: m[3] ?? null, text, closed: closed !== null, about: item.about });
   }
   return out;
 }

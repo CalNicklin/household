@@ -12,8 +12,11 @@ import {
   type LanguageModelV4StreamPart,
   type LanguageModelV4Usage,
 } from "@ai-sdk/provider";
-import { Limits, Practice, RoutineAnswer, type RoutineParts } from "@household/contracts";
+import { ActAction, ConfirmAnswer, ContactRole, HandlerKind, Limits, ModeKind, Practice, ReminderDay, type RoutineParts, ViewKind, Weekday } from "@household/contracts";
+import { dayIn, daysIn } from "../rules/day-words.ts";
+import { clockWords } from "../rules/remind.ts";
 import { guessTags } from "../rules/tags.ts";
+import { readOrder } from "./practice-orders.ts";
 import { changeFromPhrase, listedReminders, whenFromPhrase, whichListed } from "./practice-reminders.ts";
 import { readChange, readRoutine, whichRoutine } from "./practice-routines.ts";
 
@@ -40,6 +43,36 @@ const field = (prompt: string, name: string): string | null => {
   const m = name === "Message" ? /^Message: ([\s\S]*)$/m.exec(prompt) : new RegExp(`^${name}: (.*)$`, "m").exec(prompt);
   return m?.[1]?.trim() ?? null;
 };
+
+/** The In view sections the house lists, as the prompt names them. */
+const Section = { people: "People", contacts: "Contacts", reminders: "Reminders", routines: "Routines waiting to save", lists: "Lists" } as const;
+
+/** One thing In view, as the practice model reads the prompt: its number, its section, its line, and whether it is the About. */
+type Seen = { n: number; section: string; line: string; about: boolean };
+
+/** GT-4: the prompt's numbered In view list. */
+function inViewOf(prompt: string): Seen[] {
+  const at = prompt.indexOf("\nIn view:\n");
+  if (at === -1) return [];
+  const end = prompt.indexOf("\nMessage: ", at);
+  const out: Seen[] = [];
+  let section = "";
+  for (const line of prompt.slice(at + "\nIn view:\n".length, end === -1 ? undefined : end).split("\n")) {
+    const header = /^\[(.+)\]$/.exec(line);
+    if (header?.[1] !== undefined) {
+      section = header[1];
+      continue;
+    }
+    const item = /^(\d+)\. (.*)$/.exec(line);
+    if (item?.[1] === undefined || item[2] === undefined) continue;
+    const about = item[2].endsWith(" (About)");
+    out.push({ n: Number(item[1]), section, line: about ? item[2].slice(0, -" (About)".length) : item[2], about });
+  }
+  return out;
+}
+
+/** GT-6: the seven tools' names. */
+const Tool = { add: "add", schedule: "schedule", change: "change", remove: "remove", act: "act", look: "look", confirm: "confirm" } as const;
 
 const cleanCapture = (text: string) =>
   text
@@ -69,13 +102,60 @@ const splitItems = (s: string) =>
 
 // CAP-10: "remind me / us / Tom to…", "don't let me forget to… tonight". Who, then (optionally) when, then the thing.
 const REMIND = /^(?:please\s+)?(?:can you\s+)?(?:remind\s+((?:me|us|[a-z]+)(?:(?:\s*,\s*|\s+and\s+)(?:me|us|[a-z]+))*)|don'?t\s+let\s+(me|us)\s+forget)\b\s*(.*)$/i;
-const WHEN = /\b(tonight|this (?:evening|afternoon|morning)|tomorrow(?: (?:morning|afternoon|evening|night))?|later(?: today| on)?|at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|in (?:an?|\d+|half an?) (?:hours?|minutes?|mins?)|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const WHEN = /\b(every (?:day|weekday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|tonight|this (?:evening|afternoon|morning)|tomorrow(?: (?:morning|afternoon|evening|night))?|later(?: today| on)?|at \d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|in (?:an?|\d+|half an?) (?:hours?|minutes?|mins?)|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
-/** "remind us to discuss Wise Owls tonight" → remind({ text, for, day, clock, partOfDay, inMinutes }), a question, or null. */
-function remindCall(text: string, today: string): Call | Ask | null {
+/** The adults In view, by name, and which one is asking. */
+function adultsIn(view: readonly Seen[]): { n: number; name: string; you: boolean }[] {
+  return view.filter((i) => i.section === Section.people).map((i) => ({ n: i.n, name: i.line.replace(/ \(you\)$/, ""), you: i.line.endsWith(" (you)") }));
+}
+
+const orList = (words: readonly string[]) => (words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} or ${words.at(-1) ?? ""}`);
+
+/** "me", "us" and names, as `who`: names by their number In view. null when a name is nobody here. */
+function whoOf(said: readonly string[], view: readonly Seen[]): (string | number)[] | null {
+  const adults = adultsIn(view);
+  const out: (string | number)[] = [];
+  for (const w of said) {
+    const lower = w.toLowerCase();
+    if (lower === "me" || lower === "us") out.push(lower);
+    else {
+      const adult = adults.find((a) => a.name.toLowerCase() === lower);
+      if (adult === undefined) return null;
+      out.push(adult.n);
+    }
+  }
+  return out;
+}
+
+const WEEKDAY_NUMBERS: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/** CAP-10 / GT-14: "every Monday at 7", "every weekday at 7:30pm" → a five-field cron, or null when no time was said. */
+function cronOf(phrase: string): string | null {
+  const text = phrase.toLowerCase();
+  const clock = clockWords(text);
+  if (clock === null) return null;
+  const hour = clock.meridiem === undefined ? clock.hour : (clock.hour % 12) + (clock.meridiem === "pm" ? 12 : 0);
+  const days = /\bevery weekday\b/.test(text) ? "1-5" : /\bevery day\b/.test(text) ? "*" : [...text.matchAll(/\b(mon|tues|wednes|thurs|fri|satur|sun)day/g)].map((m) => WEEKDAY_NUMBERS[(m[1] ?? "").slice(0, 3)]).join(",");
+  return `${clock.minute} ${hour} * * ${days === "" ? "*" : days}`;
+}
+
+/** The reminder tools' `when` fields, from what the practice model read. */
+function whenOf(fields: (NonNullable<ReturnType<typeof whenFromPhrase>> & { noTime?: boolean | undefined }) | null): Record<string, unknown> {
+  if (fields === null) return {};
+  return {
+    ...(fields.day === undefined ? {} : { on: fields.day }),
+    ...(fields.clock === undefined ? {} : { at: { hour: fields.clock.hour, ...(fields.clock.minute === 0 ? {} : { minute: fields.clock.minute }), ...(fields.clock.meridiem === undefined ? {} : { meridiem: fields.clock.meridiem }) } }),
+    ...(fields.partOfDay === undefined ? {} : { part: fields.partOfDay }),
+    ...(fields.inMinutes === undefined ? {} : { inMinutes: fields.inMinutes }),
+    ...(fields.noTime === true ? { noTime: true } : {}),
+  };
+}
+
+/** "remind us to discuss Wise Owls tonight" → schedule a reminder, a question, or null. */
+function remindCall(text: string, today: string, view: readonly Seen[]): Call | Ask | null {
   const m = REMIND.exec(text.trim());
   if (m === null) return null;
-  const who = (m[1] ?? m[2] ?? "me").split(/\s*,\s*|\s+and\s+/i).filter((w) => w !== "");
+  const said = (m[1] ?? m[2] ?? "me").split(/\s*,\s*|\s+and\s+/i).filter((w) => w !== "");
   let rest = (m[3] ?? "").replace(/[.!]+$/, "").trim();
   let when: string | null = null;
   // "remind me at 8 to call Mum": the time comes before "to".
@@ -92,9 +172,18 @@ function remindCall(text: string, today: string): Call | Ask | null {
     }
   }
   if (rest === "") return null;
+  const who = whoOf(said, view);
+  if (who === null) return { say: `Who should I remind? I can remind ${orList(adultsIn(view).map((a) => a.name))}, or "us" for everyone.` };
+  const what = rest.replace(/^./, (c) => c.toUpperCase());
+  // GT-14: "every Monday at 7" repeats: a cron, and nothing else in when.
+  if (when !== null && /\bevery\b/i.test(when)) {
+    const cron = cronOf(when);
+    if (cron === null) return { say: "What time should it be?" };
+    return { tool: Tool.schedule, input: { kind: HandlerKind.reminder, what, who, when: { cron } } };
+  }
   const fields = whenFromPhrase(when, today);
   if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when ?? ""}".` };
-  return { tool: "remind", input: { text: rest.replace(/^./, (c) => c.toUpperCase()), for: who, ...fields } };
+  return { tool: Tool.schedule, input: { kind: HandlerKind.reminder, what, who, when: whenOf(fields) } };
 }
 
 // HOU-174: "cancel the 9 o'clock BoyBoy reminder", "make the BoyBoy reminder 7:30", "move that reminder to Thursday".
@@ -105,10 +194,10 @@ const CHANGE_REMINDER = /^(?:please\s+)?(?:can you\s+)?(?:make|move|change|re-?t
 const CHANGE_IT = /^(.*?\breminder)\b.*?\b(?:mak\s?e\s?it|change it to|move it to)\s+(.+?)[.!]*$/i;
 
 /**
- * A person asking to change or cancel a reminder they already have: change_reminders or cancel_reminders
- * naming them by their numbers in "Reminders coming up", a question when it can't tell which, or null.
+ * A person asking to change or cancel a reminder they already have: change or remove naming them by their
+ * numbers In view, a question when it can't tell which, or null.
  */
-function reminderChangeCall(text: string, listing: string | null, today: string): Call | Ask | null {
+function reminderChangeCall(text: string, view: readonly Seen[], today: string): Call | Ask | null {
   // "make a reminder to…", "set a new reminder": setting one, never changing one already set.
   if (/\b(?:a|an|new|another)\s+reminder\b/i.test(text)) return null;
   const cancel = CANCEL_REMINDER.exec(text.trim());
@@ -116,29 +205,44 @@ function reminderChangeCall(text: string, listing: string | null, today: string)
   const change = cancel === null ? (CHANGE_REMINDER.exec(text.trim()) ?? (/^remind\b/i.test(text.trim()) ? null : CHANGE_IT.exec(text.trim()))) : null;
   const which = cancel?.[1] ?? change?.[1];
   if (which === undefined) return null;
-  const found = whichListed(listedReminders(listing), which, today);
+  const found = whichListed(listedReminders(view.filter((i) => i.section === Section.reminders)), which, today);
   if ("say" in found) return found;
-  if (cancel !== null) return { tool: "cancel_reminders", input: { reminders: found.numbers } };
+  if (cancel !== null) return { tool: Tool.remove, input: { refs: found.numbers } };
   const when = change?.[2] ?? "";
   const fields = changeFromPhrase(when, today);
   if (fields === null) return { say: `Which day do you mean? I couldn't tell from "${when}".` };
   if (Object.keys(fields).length === 0) return { say: `What time should it be? I couldn't tell from "${when}".` };
-  return { tool: "change_reminders", input: { changes: found.numbers.map((reminder) => ({ reminder, ...fields })) } };
+  return { tool: Tool.change, input: { changes: found.numbers.map((ref) => ({ ref, when: whenOf(fields) })) } };
 }
 
-/** "slow day", "we're away this weekend", "back to normal" → set_mode, or nothing. */
-function modeCall(lower: string): Call[] {
+const WHICH_DAY = { say: "Which day do you mean? Say a day, like Saturday or 7 November." };
+
+/** "slow day", "we're away this weekend", "back to normal" → schedule a day status, a question, or nothing. */
+function modeCall(lower: string, today: string): Call[] | Ask {
   const modeMatch = /\b(slow|sick|lazy|rough|hard|quiet)\s+day\b/.exec(lower);
   const extend = /\b(extend|keep)\b.*\b(slow|sick)\s+day\b.*\b(tomorrow|weekend)\b|\b(slow|sick)\s+day\b.*\b(till|until|through)\s+(tomorrow|the weekend)\b/.exec(lower);
-  // HOU-156: a later day ("this weekend", "on Friday", "from Saturday until Monday") sets the mode ahead for it.
+  // HOU-156: a later day ("this weekend", "on Friday", "from Saturday until Monday") sets the day status ahead for it.
   const DAY = "(this weekend|the weekend|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)";
   const untilDay = new RegExp(`\\b(?:until|till|through|to)\\s+${DAY}\\b`).exec(lower)?.[1] ?? null;
   const fromDay = new RegExp(`\\bfrom\\s+${DAY}\\b`).exec(lower)?.[1] ?? (/\b(until|till|through)\b/.test(lower) ? null : (new RegExp(`\\b${DAY}\\b`).exec(lower)?.[1] ?? null));
-  const from = extend !== null || fromDay === null ? {} : { from: fromDay, ...(untilDay === null ? {} : { until: untilDay }) };
-  if (/\b(normal day|back to normal|cancel (the )?(slow|sick) day|not a slow day|not away)\b/.test(lower)) return [{ tool: "set_mode", input: { mode: "normal", ...from } }];
-  if (/\b(we're|we are|i'm|i am)\s+away\b|\baway (today|this weekend|until)\b/.test(lower)) return [{ tool: "set_mode", input: { mode: "away", ...from } }];
-  if (modeMatch !== null) return [{ tool: "set_mode", input: { mode: modeMatch[1] === "sick" ? "sick" : "slow", until: extend === null ? null : "tomorrow", ...from } }];
-  return [];
+  const status = /\b(normal day|back to normal|cancel (the )?(slow|sick) day|not a slow day|not away)\b/.test(lower)
+    ? ModeKind.normal
+    : /\b(we're|we are|i'm|i am)\s+away\b|\baway (today|this weekend|until)\b/.test(lower)
+      ? ModeKind.away
+      : modeMatch === null
+        ? null
+        : modeMatch[1] === "sick"
+          ? ModeKind.sick
+          : ModeKind.slow;
+  if (status === null) return [];
+  const schedule = (when: Record<string, unknown>): Call[] => [{ tool: Tool.schedule, input: { kind: HandlerKind.dayStatus, when, attrs: { status } } }];
+  if (extend !== null) return schedule({ until: ReminderDay.tomorrow });
+  if (fromDay === null) return schedule({});
+  // The days it covers, read as a real model would: the first day, and the last when it is more than one.
+  const span = daysIn(fromDay, today);
+  const last = span === null ? null : untilDay === null ? span.to : (daysIn(untilDay, span.from)?.to ?? null);
+  if (span === null || last === null || last < span.from) return WHICH_DAY;
+  return schedule({ on: span.from, ...(last === span.from ? {} : { until: last }) });
 }
 
 /**
@@ -203,130 +307,231 @@ function routinePhrases(text: string, photo: string | null): string[] {
     .filter((p) => p !== "");
 }
 
+const NOTHING_WAITING = { say: "There's nothing waiting to be saved. Tell me what you'd like to do regularly and I'll schedule it." };
+
+/** A routine waiting to save, as In view shows it ("Guitar practice: 3 times a week, 30 min"), by its number. */
+type Waiting = { n: number; parts: RoutineParts };
+
+function waitingIn(view: readonly Seen[]): Waiting[] {
+  return view
+    .filter((i) => i.section === Section.routines)
+    .map((i) => {
+      const m = /^([^:]+):\s*(.*)$/.exec(i.line);
+      const parts = m === null ? null : readRoutine(m[2] ?? "", m[1] ?? "");
+      return parts === null ? null : { n: i.n, parts };
+    })
+    .filter((w) => w !== null);
+}
+
+/** A routine's parts as `schedule` or `change` fields. */
+function routineFields(parts: Partial<RoutineParts>): Record<string, unknown> {
+  return {
+    ...(parts.title === undefined ? {} : { what: parts.title }),
+    ...(parts.timesPerWeek === undefined ? {} : { count: { times: parts.timesPerWeek, per: "week" } }),
+    ...(parts.minutes === undefined ? {} : { minutes: parts.minutes }),
+    ...(parts.conditions === undefined ? {} : { attrs: { conditions: parts.conditions } }),
+  };
+}
+
 /**
  * RTN-1: with routines read back and waiting, "yes", "no" and a change are about them; a new "schedule …"
- * is a new ask. With nothing waiting, a yes or a change to "it" goes to the tool, which says so. Before
- * reminders and captures, so "schedule guitar three times a week" is never a capture.
+ * is a new ask. With nothing waiting, a yes or a change to "it" is answered that nothing is waiting.
+ * Before reminders and captures, so "schedule guitar three times a week" is never a capture.
  */
-function routineCall(prompt: string, text: string, photo: string | null): Call[] | null {
+function routineCall(view: readonly Seen[], text: string, photo: string | null): Call[] | Ask | null {
   if (photo === null) {
-    const waiting = field(prompt, "Routines waiting to save");
-    const answer = waiting === null ? nothingWaiting(text) : answerToWaiting(text, waitingParts(waiting));
+    const waiting = waitingIn(view);
+    const answer = waiting.length === 0 ? nothingWaiting(text) : answerToWaiting(text, waiting);
     if (answer !== null) return answer;
   }
   // "change my daily reminder to 8" is about a reminder, not a routine.
   if (/^(?:please\s+)?(?:can you\s+)?remind\b|\breminders?\b/i.test(text) || (photo === null && !ROUTINE_ASK.test(text))) return null;
+  // limit: routinesPerMessage
   const routines = routinePhrases(text, photo)
     .map((phrase) => readRoutine(phrase))
-    .filter((r) => r !== null);
-  return routines.length > 0 ? [{ tool: "draft_routines", input: { routines } }] : null;
+    .filter((r) => r !== null)
+    .slice(0, Limits.routinesPerMessage.value);
+  // One schedule call for each routine.
+  return routines.length > 0 ? routines.map((r) => ({ tool: Tool.schedule, input: { kind: HandlerKind.routine, ...routineFields(r), when: r.days.length === 0 ? {} : { days: r.days } } })) : null;
 }
 
-/** "1. Workout: 3 times a week, 30 min; 2. MTB: once a week, 30 min": each waiting routine's parts, by its number. */
-function waitingParts(line: string): RoutineParts[] {
-  return line
-    .split(/;\s*(?=\d+\.\s)/)
-    .map((item) => /^\d+\.\s*([^:]+):\s*(.*)$/.exec(item.trim()))
-    .map((m) => (m === null ? null : readRoutine(m[2] ?? "", m[1] ?? "")))
-    .filter((r) => r !== null);
-}
-
-function answerToWaiting(text: string, waiting: readonly RoutineParts[]): Call[] | null {
+function answerToWaiting(text: string, waiting: readonly Waiting[]): Call[] | Ask | null {
   if (/^(?:please\s+)?(?:can you\s+)?schedule\b/i.test(text)) return null;
+  const refs = waiting.map((w) => w.n);
   // "yes, but evenings only" and "no weekends please" are changes: a yes or no is only one with nothing to change after it.
   const after = text.replace(ROUTINE_YES, "").replace(ROUTINE_NO, "");
   if (after !== text && ROUTINE_CHANGE.test(after)) return changes(text, waiting);
-  if (ROUTINE_YES.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.save } }];
-  if (ROUTINE_NO.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.discard } }];
+  if (ROUTINE_YES.test(text)) return [{ tool: Tool.confirm, input: { refs, answer: ConfirmAnswer.save } }];
+  if (ROUTINE_NO.test(text)) return [{ tool: Tool.confirm, input: { refs, answer: ConfirmAnswer.drop } }];
   return ROUTINE_CHANGE.test(text) ? changes(text, waiting) : null;
 }
 
 /**
  * "Workout takes about 40 mins. MTB should be about 1.5hrs 2 x per week.": one change for each sentence
- * that is one, by the routine it names. When it can't tell, a number past the list's end: the tool
- * answers a number it doesn't have by asking which one, as it would a real model's wrong number.
+ * that is one, by the number of the routine it names. When it can't tell which, it asks.
  */
-function changes(text: string, waiting: readonly RoutineParts[]): Call[] {
+function changes(text: string, waiting: readonly Waiting[]): Call[] | Ask {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((p) => ROUTINE_CHANGE.test(p));
+  const parts = waiting.map((w) => w.parts);
+  let unknown = 0;
   const entries = (sentences.length > 1 ? sentences : [text]).flatMap((sentence) => {
-    const routine = whichRoutine(sentence, waiting);
+    const routine = whichRoutine(sentence, parts);
     const change = readChange(sentence, routine ?? { timesPerWeek: 1, conditions: [], days: [] });
     if (change === null) return [];
-    // A number past the list, as a real model's wrong number would be; with the list full there is
-    // none the tool takes, so that change isn't sent.
-    // limit: routinesPerMessage
-    if (routine === null) return waiting.length < Limits.routinesPerMessage.value ? [{ routine: waiting.length + 1, ...change }] : [];
-    return [{ routine: waiting.indexOf(routine) + 1, ...change }];
+    if (routine === null) {
+      unknown += 1;
+      return [];
+    }
+    const n = waiting[parts.indexOf(routine)]?.n ?? 0;
+    return [{ ref: n, ...routineFields(change), ...(change.days === undefined ? {} : { when: { days: change.days } }) }];
   });
-  return entries.length === 0 ? [] : [{ tool: "change_routines", input: { changes: entries } }];
+  if (entries.length === 0 && unknown > 0) return { say: `Which one? ${orList(parts.map((p) => p.title))}.` };
+  return entries.length === 0 ? [] : [{ tool: Tool.change, input: { changes: entries } }];
 }
 
-function nothingWaiting(text: string): Call[] | null {
-  if (/^save (?:it|them|those|that)\b/i.test(text)) return [{ tool: "answer_routines", input: { answer: RoutineAnswer.save } }];
-  return /^(?:make|change|call) it\b/i.test(text) ? [{ tool: "change_routines", input: { changes: [{ routine: 1, ...readChange(text, { timesPerWeek: 1, conditions: [], days: [] }) }] } }] : null;
+function nothingWaiting(text: string): Ask | null {
+  return /^save (?:it|them|those|that)\b/i.test(text) || /^(?:make|change|call) it\b/i.test(text) ? NOTHING_WAITING : null;
 }
 
 /** A reminder set, changed or cancelled, a question about one, or null. */
-function reminderIntent(prompt: string, text: string): Call[] | Ask | null {
+function reminderIntent(prompt: string, text: string, view: readonly Seen[]): Call[] | Ask | null {
   // CAP-10: today, from the Time line ("Monday 2 November (2026-11-02), 14:00" or an ISO time).
-  const today = /\b(\d{4}-\d{2}-\d{2})/.exec(field(prompt, "Time") ?? "")?.[1] ?? "";
-  const call = reminderChangeCall(text, field(prompt, "Reminders coming up"), today) ?? remindCall(text, today);
+  const today = todayOf(prompt);
+  const call = reminderChangeCall(text, view, today) ?? remindCall(text, today, view);
   if (call === null) return null;
   return "say" in call ? call : [call];
+}
+
+const todayOf = (prompt: string) => /\b(\d{4}-\d{2}-\d{2})/.exec(field(prompt, "Time") ?? "")?.[1] ?? "";
+
+/** PRO-2: "Hannah's doing Thursday": a booking for the contact by their number, a question, or null. */
+function bookingCall(text: string, today: string, view: readonly Seen[]): Call[] | Ask | null {
+  const sitter = /\b([A-Z][a-z]+)(?:'s| is)\s+(?:doing|babysitting|sitting|booked for|coming)\s+(?:on\s+)?(\w+day|tonight|tomorrow)\b/.exec(text);
+  if (sitter?.[1] === undefined || sitter[2] === undefined) return null;
+  const name = sitter[1];
+  const contact = view.find((i) => i.section === Section.contacts && i.line.split(",")[0]?.trim().toLowerCase() === name.toLowerCase());
+  if (contact === undefined) return { say: `I don't know a babysitter called ${name}. Tell me about them first.` };
+  // PRO-2: never guess the day; a booking on the wrong day leaves the real night uncovered.
+  const date = dayIn(sitter[2], today);
+  if (date === null) return { say: `Which day is ${name} doing? I couldn't tell from "${sitter[2]}".` };
+  return [{ tool: Tool.schedule, input: { kind: HandlerKind.booking, who: [contact.n], when: { on: date } } }];
+}
+
+const WEEKDAYS: Record<string, Weekday> = { mon: Weekday.mon, tue: Weekday.tue, wed: Weekday.wed, thu: Weekday.thu, fri: Weekday.fri, sat: Weekday.sat, sun: Weekday.sun };
+const freeDaysIn = (text: string): Weekday[] => [...text.toLowerCase().matchAll(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*days?\b/g)].flatMap((m) => (m[1] === undefined || WEEKDAYS[m[1]] === undefined ? [] : [WEEKDAYS[m[1]] as Weekday]));
+
+/** GT-22: "Hannah's a babysitter, she's free Tuesdays", "add Jess as a sitter", "Hannah's free Fridays now". */
+function contactCall(text: string, view: readonly Seen[]): Call[] | null {
+  const added = /^(?:add\s+)?([A-Z][a-z]+)(?:'s|\s+is|\s+as)\s+(?:a|our|my|the)\s+(?:new\s+)?(babysitter|sitter|neighbour|friend|cleaner|contact)\b/.exec(text.trim());
+  const free = freeDaysIn(/\bfree\b(.*)$/i.exec(text)?.[1] ?? "");
+  if (added?.[1] !== undefined) {
+    const sitter = added[2] === "babysitter" || added[2] === "sitter";
+    return [{ tool: Tool.add, input: { kind: HandlerKind.contact, items: [{ text: added[1], attrs: { role: sitter ? ContactRole.sitter : ContactRole.other, ...(free.length === 0 ? {} : { freeDays: free }) } }] } }];
+  }
+  const changed = /^([A-Z][a-z]+)(?:'s|\s+is)\s+free\b/.exec(text.trim());
+  const contact = changed?.[1] === undefined ? undefined : view.find((i) => i.section === Section.contacts && i.line.split(",")[0]?.trim().toLowerCase() === changed[1]?.toLowerCase());
+  if (contact === undefined || free.length === 0) return null;
+  return [{ tool: Tool.change, input: { changes: [{ ref: contact.n, attrs: { freeDays: free } }] } }];
+}
+
+/** CAP-6: "add batteries to the shopping list": the list by its number In view, or a question. */
+function listCall(text: string, view: readonly Seen[]): Call[] | Ask | null {
+  const list = LIST_ADD.exec(text);
+  // "we're out of…" or "add … to the shop/basket/order" still goes to the supermarket (AUT-1).
+  if (list?.[1] === undefined || list[2] === undefined || /\b(shop|basket|order|ocado|supermarket)\b/i.test(list[2])) return null;
+  const wanted = list[2].trim().toLowerCase().replace(/\s+list$/, "");
+  const lists = view.filter((i) => i.section === Section.lists);
+  const match = lists.find((l) => l.line.toLowerCase() === wanted) ?? lists.find((l) => l.line.toLowerCase().includes(wanted));
+  if (match === undefined) return { say: `There's no ${list[2]} list. You can start one on the Lists screen.` };
+  return [{ tool: Tool.add, input: { kind: HandlerKind.listItem, to: match.n, items: [{ text: list[1] }] } }];
+}
+
+/** MOM-6 / MOM-7 / CH-8: the thing on the screen (marked About): handed over, put off, done or not today. */
+function cardCall(text: string, lower: string, view: readonly Seen[]): Call[] | Ask | null {
+  const about = view.find((i) => i.about);
+  const hand = /^(\w+)\s+can\s+do\s+(?:it|this|that)\b|\b(?:give|hand)\s+(?:it|this|that)(?:\s+over)?\s+to\s+(\w+)/i.exec(text);
+  if (hand !== null) {
+    if (about === undefined) return { say: "Tap the thing you mean first, then tell me who's doing it." };
+    const name = (hand[1] ?? hand[2] ?? "").toLowerCase();
+    const adults = adultsIn(view);
+    const to = adults.find((a) => a.name.toLowerCase() === name && !a.you);
+    if (to === undefined) return { say: `I can only hand things to ${orList(adults.filter((a) => !a.you).map((a) => a.name))}.` };
+    return [{ tool: Tool.change, input: { changes: [{ ref: about.n, who: [to.n] }] } }];
+  }
+  if (/\b(move|push|put)\s+(this|it|that)\s+(to|off till|off until)\s+tomorrow\b|\btomorrow instead\b|\bdo (this|it|that) tomorrow\b/.test(lower)) {
+    if (about === undefined) return { say: "Tap the thing you mean first." };
+    return [{ tool: Tool.act, input: { ref: about.n, action: ActAction.snooze } }];
+  }
+  if (about !== undefined && /^(done|did it|finished|sorted|all done)\b/.test(lower)) return [{ tool: Tool.act, input: { ref: about.n, action: ActAction.done } }];
+  if (about !== undefined && /^not (today|now)\b/.test(lower)) return [{ tool: Tool.act, input: { ref: about.n, action: ActAction.notToday } }];
+  return null;
+}
+
+/** CAP-9 (PRV-3): an order confirmation email: a delivery's shop and day, and nothing else. */
+function deliveryCall(text: string, today: string): Call[] | Ask {
+  const order = readOrder(text, today);
+  if (order === null) return { say: "" };
+  return [{ tool: Tool.schedule, input: { kind: HandlerKind.delivery, when: { on: order.on, ...(order.window === null ? {} : { window: order.window }) }, attrs: { shop: order.shop, ...(order.needsSomeoneIn ? { needsSomeoneIn: true } : {}) } } }];
 }
 
 /** Message text → tool calls, or a question. Order matters: the most specific phrasing wins. */
 function practiceIntent(prompt: string, photo: string | null = null): Call[] | Ask {
   const text = field(prompt, "Message") ?? "";
-  const about = field(prompt, "About ref");
   const channel = field(prompt, "Channel");
+  const view = inViewOf(prompt);
+  const today = todayOf(prompt);
   const lower = text.toLowerCase();
 
-  if (channel === "email") return [{ tool: "record_arrival", input: { email: text } }];
+  if (channel === "email") return deliveryCall(text, today);
 
-  const calls: Call[] = modeCall(lower);
-  if (/\b(one thing|what should i do|what do i do|what can i do|what now|what's next|whats next|if i do one|what should (?:i|we) prioriti[sz]e|focus on)\b/.test(lower)) calls.push({ tool: "what_now", input: {} });
+  const mode = modeCall(lower, today);
+  if ("say" in mode) return mode;
+  const calls: Call[] = [...mode];
+  if (/\b(one thing|what should i do|what do i do|what can i do|what now|what's next|whats next|if i do one|what should (?:i|we) prioriti[sz]e|focus on)\b/.test(lower)) calls.push({ tool: Tool.look, input: { view: ViewKind.oneThing } });
   if (calls.length > 0) return calls;
 
-  const hand = /^(\w+)\s+can\s+do\s+(?:it|this|that)\b|\b(?:give|hand)\s+(?:it|this|that)(?:\s+over)?\s+to\s+(\w+)/i.exec(text);
-  if (hand !== null) return [{ tool: "hand_over", input: { ref: about, to: hand[1] ?? hand[2] ?? "" } }];
-  if (/\b(move|push|put)\s+(this|it|that)\s+(to|off till|off until)\s+tomorrow\b|\btomorrow instead\b|\bdo (this|it|that) tomorrow\b/.test(lower))
-    return [{ tool: "move_to_tomorrow", input: { ref: about } }];
-  if (about !== null && /^(done|did it|finished|sorted|all done)\b/.test(lower)) return [{ tool: "respond", input: { ref: about, action: "done" } }];
-  if (about !== null && /^not (today|now)\b/.test(lower)) return [{ tool: "respond", input: { ref: about, action: "not-today" } }];
+  const card = cardCall(text, lower, view);
+  if (card !== null) return card;
 
-  const routine = routineCall(prompt, text, photo);
+  const routine = routineCall(view, text, photo);
   if (routine !== null) return routine;
 
-  const reminder = reminderIntent(prompt, text);
+  const reminder = reminderIntent(prompt, text, view);
   if (reminder !== null) return reminder;
-  const sitter = /\b([A-Z][a-z]+)(?:'s| is)\s+(?:doing|babysitting|sitting|booked for|coming)\s+(?:on\s+)?(\w+day|tonight|tomorrow)\b/.exec(text);
-  if (sitter !== null) return [{ tool: "sitter_booked", input: { sitter: sitter[1], when: sitter[2] } }];
+  const booking = bookingCall(text, today, view);
+  if (booking !== null) return booking;
+  const contact = contactCall(text, view);
+  if (contact !== null) return contact;
 
-  const list = LIST_ADD.exec(text);
-  // CAP-6: naming a list ("the shopping list", "the presents list") adds to that list in the app;
-  // "we're out of…" or "add … to the shop/basket/order" still goes to the supermarket (AUT-1).
-  if (list !== null && !/\b(shop|basket|order|ocado|supermarket)\b/i.test(list[2] ?? "")) return [{ tool: "add_to_list", input: { list: list[2], item: list[1] } }];
+  // CAP-6: naming a list ("the shopping list", "the presents list") adds to that list in the app.
+  const list = listCall(text, view);
+  if (list !== null) return list;
   const shop = SHOP_ADD.exec(text) ?? SHOP_OUT.exec(text) ?? (JOB.test(text) ? null : SHOP_NEED.exec(text));
-  if (shop?.[1] !== undefined) return [{ tool: "shop", input: { items: splitItems(shop[1]) } }];
+  if (shop?.[1] !== undefined) return [{ tool: Tool.add, input: { kind: HandlerKind.shop, items: splitItems(shop[1]).map((t) => ({ text: t })) } }];
 
-  if (/\bwhat'?s (on )?today\b|\bwho'?s home\b|\bwhat'?s happening\b/.test(lower)) return [{ tool: "today", input: {} }];
+  if (/\bwhat'?s (on )?today\b|\bwho'?s home\b|\bwhat'?s happening\b/.test(lower)) return [{ tool: Tool.look, input: { view: ViewKind.day } }];
 
   const cleaned = cleanCapture(text);
-  return [{ tool: "capture", input: { text: cleaned, tags: guessTags(cleaned) } }];
+  return [{ tool: Tool.add, input: { kind: HandlerKind.backlog, items: [{ text: cleaned, tags: guessTags(cleaned) }] } }];
 }
 
 /** After tools run: say what they said, in one or two sentences. */
 function wording(options: LanguageModelV4CallOptions): string {
   const says: string[] = [];
+  const readBacks: string[] = [];
   for (const message of options.prompt) {
     if (message.role !== "tool") continue;
     for (const part of message.content) {
       if (part.type !== "tool-result") continue;
       const out = part.output;
-      if (out.type === "json" && typeof out.value === "object" && out.value !== null && "say" in out.value && typeof out.value.say === "string") says.push(out.value.say);
+      if (out.type !== "json" || typeof out.value !== "object" || out.value === null || !("say" in out.value) || typeof out.value.say !== "string") continue;
+      // RTN-1: routines read back one call each are told back as one sentence, with one question.
+      const data: unknown = "data" in out.value ? out.value.data : undefined;
+      if (typeof data === "object" && data !== null && "readBack" in data && "routine" in data && typeof data.routine === "string" && typeof data.readBack === "string") readBacks.push(`${data.routine}, ${data.readBack}`);
+      else says.push(out.value.say);
     }
   }
+  if (readBacks.length > 0) says.unshift(`Here's what I understood: ${readBacks.join("; ")}. Shall I save ${readBacks.length === 1 ? "it" : "them"}, or is there anything to change?`);
   // Several changes: the closing question once, at the end.
   const last = says.at(-1) ?? "";
   const ending = /[^.!?]*\?$/.exec(last)?.[0].trim() ?? "";
@@ -403,11 +608,11 @@ export function practiceModel(modelId: string, apiKey: string | null = null): La
 }
 
 /**
- * HOU-156: whether a message's tool calls set its mode for a later day: there is a set_mode call and
- * each one names a day in `from`. The routing phrases' `ahead` is checked with this, by the practice
- * model's test and by scripts/route-check.ts against a real model.
+ * HOU-156: whether a message's tool calls set the day status for a later day: there is a day-status
+ * schedule call and each one names a day in `when.on`. The routing phrases' `ahead` is checked with this,
+ * by the practice model's test and by scripts/route-check.ts against a real model.
  */
 export function setsModeAhead(calls: readonly { tool: string; input: unknown }[]): boolean {
-  const modes = calls.filter((c) => c.tool === "set_mode");
-  return modes.length > 0 && modes.every((c) => typeof c.input === "object" && c.input !== null && "from" in c.input && typeof c.input.from === "string" && c.input.from !== "");
+  const modes = calls.filter((c) => c.tool === Tool.schedule && typeof c.input === "object" && c.input !== null && "kind" in c.input && c.input.kind === HandlerKind.dayStatus);
+  return modes.length > 0 && modes.every((c) => typeof c.input === "object" && c.input !== null && "when" in c.input && typeof c.input.when === "object" && c.input.when !== null && "on" in c.input.when && typeof c.input.when.on === "string");
 }

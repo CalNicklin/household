@@ -441,7 +441,8 @@ export type HourlyForecast = z.infer<typeof zHourlyForecast>;
 export const zStoredForecast = z.object({ date: z.iso.date(), hours: z.array(zHourlyForecast), fetchedAt: zIsoDateTime });
 export type StoredForecast = z.infer<typeof zStoredForecast>;
 
-export const zToolCallRecord = z.object({ tool: z.string(), input: z.unknown(), output: z.unknown() });
+/** GT-19: one tool call on a job's record, with the kind of thing its handler is about. */
+export const zToolCallRecord = z.object({ tool: z.string(), kind: z.string().optional(), input: z.unknown(), output: z.unknown() });
 
 export const zJob = z.object({
   id: z.string(),
