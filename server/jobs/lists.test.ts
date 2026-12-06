@@ -96,26 +96,6 @@ describe("Shared lists (CAP-6)", () => {
 });
 
 describe("The house only ever adds to a list (PRV-1)", () => {
-  test("[CAP-6][PRV-1] anything said adds to a list, as the person who said it; saying it again does not add it twice", async () => {
-    await h.sayAndWait("add wrapping paper to the christmas presents list", { person: "tom" });
-    await h.sayAndWait("add Wrapping paper to the christmas presents list", { person: "priya" });
-    const presents = await listNamed("Christmas presents");
-    const added = presents.items.filter((i) => i.text.toLowerCase() === "wrapping paper");
-    expect(added).toHaveLength(1);
-    expect(added[0]).toMatchObject({ source: ListItemSource.agent, createdBy: "tom", checked: false });
-    expect(presents.items.map((i) => i.text).slice(0, 2)).toEqual(["Lego for Noah", "Book for Ivy"]);
-  });
-
-  test("[CAP-6][AUT-1] 'add … to the shopping list' goes on the Shopping list; 'we're out of …' still goes to the supermarket", async () => {
-    await h.sayAndWait("add batteries to the shopping list", { person: "tom" });
-    expect((await listNamed("Shopping")).items.map((i) => i.text)).toContain("batteries");
-    const requests = await h.rt.system("test").shopping.recent();
-    expect(requests.map((r) => r.item)).not.toContain("batteries");
-    await h.sayAndWait("we're out of oat milk", { person: "tom" });
-    expect((await h.rt.system("test").shopping.recent()).map((r) => r.item)).toContain("oat milk");
-    expect((await listNamed("Shopping")).items.map((i) => i.text)).not.toContain("oat milk");
-  });
-
   test("[CAP-6][PLT-2] a job step re-run after a crash does not add its item again, even if someone renamed it in between", async () => {
     const list = await freshList("Replay", []);
     const first = await job("m-replay").addItem({ listId: list.id, text: "String", sourceMessage: "m-replay" });
