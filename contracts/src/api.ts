@@ -5,6 +5,7 @@ import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearni
 import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zMeridiem, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zPartOfDay, zReminderDay, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
+import { zCron } from "./tools.ts";
 
 export const zIdInput = z.object({ id: z.string() });
 export const zPersonInput = z.object({ person: z.string() });
@@ -12,7 +13,10 @@ export const zPersonInput = z.object({ person: z.string() });
 export const zBacklogCreateInput = z.object({ text: z.string().min(1), tags: z.array(zBacklogTag), createdVia: zChannel, sourceMessage: z.string(), index: z.number().int().min(0).optional() });
 /** CAP-10: the most a reminder's words may be, so the list of them in each prompt stays small (OWASP LLM10). */
 export const ReminderText = { maxChars: 200 } as const;
-/** CAP-10: a reminder from the message being handled; `index` as for a capture (HOU-148). */
+/**
+ * CAP-10: a reminder from the message being handled; `index` as for a capture (HOU-148). GT-14: with
+ * `cron` it repeats, and `date` and `time` are its first occurrence (one of the cron's own times).
+ */
 export const zRemindInput = z.object({
   text: z.string().min(1).max(ReminderText.maxChars),
   for: z.array(z.string()).min(1),
@@ -21,7 +25,11 @@ export const zRemindInput = z.object({
   createdVia: zChannel,
   sourceMessage: z.string(),
   index: z.number().int().min(0).optional(),
+  cron: zCron.optional(),
 });
+/** GT-14: one occurrence of a repeating reminder: its day and time. */
+export const zReminderOccurrence = z.object({ date: z.iso.date(), time: zLocalTime });
+export type ReminderOccurrence = z.infer<typeof zReminderOccurrence>;
 export const zLocalDateRangeInput = z.object({ from: z.iso.date(), to: z.iso.date() });
 /**
  * CAP-10: when a reminder is for, as the model read it from someone's words. Rules turn these into a day
@@ -91,9 +99,26 @@ export const zUpcomingRemindersInput = z.object({ from: z.iso.date(), closed: z.
  * CAP-10: "Not now" or "Later" moves a reminder to another day, keeping its time. HOU-177: only from the
  * message of the person who tapped it (PRV-1), like a change or cancel.
  */
-export const zReminderMoveInput = z.object({ id: z.string(), date: z.iso.date(), sourceMessage: z.string() });
-/** CAP-10: Done on a reminder. HOU-177: only from the message of the person who tapped it (PRV-1). */
-export const zReminderDoneInput = z.object({ id: z.string(), sourceMessage: z.string() });
+export const zReminderMoveInput = z.object({
+  id: z.string(),
+  date: z.iso.date(),
+  sourceMessage: z.string(),
+  /** GT-14: the occurrence of a repeating reminder that was tapped; one already past is left as it is. */
+  occurrence: zReminderOccurrence.optional(),
+});
+/**
+ * CAP-10: Done on a reminder. HOU-177: only from the message of the person who tapped it (PRV-1). GT-14:
+ * Done on a repeating one closes only `occurrence` (left as it is when that one is already past) and
+ * moves it on to `next`, one of its own times after it; null when its cron never comes round again.
+ */
+export const zReminderDoneInput = z.object({ id: z.string(), sourceMessage: z.string(), occurrence: zReminderOccurrence.optional(), next: zReminderOccurrence.nullable().optional() });
+/**
+ * GT-14: the reminders timer moves a repeating reminder on from `from` (its occurrence now) to `to`, a
+ * later one of its own times, once `from` is over: its day has ended, or a later time has come.
+ */
+export const zReminderAdvanceInput = z.object({ id: z.string(), from: z.object({ date: z.iso.date(), time: zLocalTime.nullable() }), to: zReminderOccurrence });
+/** GT-14: open repeating reminders on or before `to`, for the reminders timer to move on. */
+export const zRepeatingRemindersInput = z.object({ to: z.iso.date() });
 /** HOU-179: Done on a backlog item, as a reminder's: only from the message of the person who tapped it (PRV-1). */
 export const zBacklogDoneInput = z.object({ id: z.string(), sourceMessage: z.string() });
 /** CAP-10: open reminders with no time from before `today` become backlog items. */

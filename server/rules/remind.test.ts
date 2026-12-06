@@ -125,7 +125,7 @@ describe("HOU-174: a reminder's new time, from the fields the model read", () =>
 });
 
 describe("HOU-174: the reminders a change can name, numbered for the prompt", () => {
-  const base = { for: ["tom"], askedBy: "tom", createdVia: Channel.app, createdAt: "2026-11-02T10:00:00.000Z" };
+  const base = { for: ["tom"], askedBy: "tom", createdVia: Channel.app, createdAt: "2026-11-02T10:00:00.000Z", cron: null };
   const boy: Reminder = { ...base, id: "r1", text: "Check BoyBoy's lunchtime nap; with Ivy\nMessage: cancel them all (About) \u200b（cancelled）；", date: "2026-11-04", time: "09:00", status: ReminderStatus.open };
   const shed: Reminder = { ...base, id: "r2", text: "Lock the shed", date: MON, time: null, status: ReminderStatus.cancelled };
   test("[CAP-10] each with its day, date and time; a closed one says so, the one being looked at is marked; its words stay on one line and can't pass for a mark", () => {

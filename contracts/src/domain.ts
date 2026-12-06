@@ -236,6 +236,11 @@ export const zReminder = z.object({
   createdVia: zChannel,
   status: zReminderStatus,
   createdAt: zIsoDateTime,
+  /**
+   * GT-14: for a reminder that repeats, its standard five-field cron in the house's time; null for a
+   * one-off. A repeating one's `date` and `time` are always its next occurrence.
+   */
+  cron: z.string().nullable(),
 });
 export type Reminder = z.infer<typeof zReminder>;
 
