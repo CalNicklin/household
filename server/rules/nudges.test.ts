@@ -52,7 +52,7 @@ describe("PRO-8 / QA-7: every reminder is a plain rule with a plain test", () =>
   });
 
   test("[PRO-2] a recorded booking makes the warning disappear", () => {
-    const booked: HouseFacts = { ...facts, sitterBookings: [{ id: "b", sitter: "Jess", date: "2026-11-03", recordedBy: "tom" }] };
+    const booked: HouseFacts = { ...facts, sitterBookings: [{ id: "b", contactId: "s1", contact: "Jess", date: "2026-11-03", recordedBy: "tom" }] };
     expect(babysitterFor(booked, MON).items.filter((i) => i.ref === "sitter:2026-11-03")).toHaveLength(0);
   });
 

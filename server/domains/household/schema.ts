@@ -1,4 +1,4 @@
-import { BacklogTag, type DeliveryChannel, ModeKind, NurseryEventKind, PersonRole, RuleKind, type RuleSpec, type Urgency, Weekday } from "@household/contracts";
+import { BacklogTag, type ContactMetadata, ContactRole, type DeliveryChannel, ModeKind, NurseryEventKind, PersonRole, RuleKind, type RuleSpec, type Urgency, Weekday } from "@household/contracts";
 import { relations } from "drizzle-orm";
 import { boolean, date, doublePrecision, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
@@ -62,23 +62,26 @@ export const personSettings = pgTable("person_settings", {
   healthInScore: boolean("health_in_score").notNull().default(false),
 });
 
-export const sitters = pgTable("sitters", {
+/** GT-20: people outside the household we know by name. What else we keep depends on the role (`contracts`). */
+export const contacts = pgTable("contacts", {
   id: id(),
   name: text("name").notNull().unique(),
-  knownFreeDays: text("known_free_days", { enum: values(Weekday) }).array().notNull().default([]),
+  role: text("role", { enum: values(ContactRole) }).notNull(),
+  metadata: jsonb("metadata").$type<ContactMetadata>().notNull(),
 });
 
-/** PRV-8: the only outside people the app may message. */
-export const sitterIdentities = pgTable("sitter_identities", {
+/** PRV-8: how a contact is reached. Only a sitter-role contact's may ever be messaged. Written only by the seed or Settings. */
+export const contactIdentities = pgTable("contact_identities", {
   id: id(),
-  sitterId: text("sitter_id").notNull().references(() => sitters.id, { onDelete: "cascade" }),
+  contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
   channel: text("channel").notNull(),
   address: text("address").notNull(),
 });
 
-export const sitterBookings = pgTable("sitter_bookings", {
+/** PRO-2: a contact booked for a day ("Hannah's doing Thursday"). */
+export const bookings = pgTable("bookings", {
   id: id(),
-  sitterId: text("sitter_id").notNull().references(() => sitters.id, { onDelete: "cascade" }),
+  contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
   date: date("date").notNull(),
   recordedBy: text("recorded_by").notNull().references(() => people.id),
   createdAt: createdAt(),
@@ -136,7 +139,7 @@ export const peopleRelations = relations(people, ({ many, one }) => ({
   settings: one(personSettings),
   modes: many(modes),
   rules: many(rules),
-  sitterBookings: many(sitterBookings),
+  bookings: many(bookings),
   coveredNurseryEvents: many(nurseryEvents),
   wellbeingIdeas: many(wellbeingIdeas),
   modelKeys: many(modelKeys),
@@ -153,16 +156,16 @@ export const loginsRelations = relations(logins, ({ one }) => ({
 export const personSettingsRelations = relations(personSettings, ({ one }) => ({
   person: one(people, { fields: [personSettings.personId], references: [people.id] }),
 }));
-export const sittersRelations = relations(sitters, ({ many }) => ({
-  identities: many(sitterIdentities),
-  bookings: many(sitterBookings),
+export const contactsRelations = relations(contacts, ({ many }) => ({
+  identities: many(contactIdentities),
+  bookings: many(bookings),
 }));
-export const sitterIdentitiesRelations = relations(sitterIdentities, ({ one }) => ({
-  sitter: one(sitters, { fields: [sitterIdentities.sitterId], references: [sitters.id] }),
+export const contactIdentitiesRelations = relations(contactIdentities, ({ one }) => ({
+  contact: one(contacts, { fields: [contactIdentities.contactId], references: [contacts.id] }),
 }));
-export const sitterBookingsRelations = relations(sitterBookings, ({ one }) => ({
-  sitter: one(sitters, { fields: [sitterBookings.sitterId], references: [sitters.id] }),
-  recorder: one(people, { fields: [sitterBookings.recordedBy], references: [people.id] }),
+export const bookingsRelations = relations(bookings, ({ one }) => ({
+  contact: one(contacts, { fields: [bookings.contactId], references: [contacts.id] }),
+  recorder: one(people, { fields: [bookings.recordedBy], references: [people.id] }),
 }));
 export const modesRelations = relations(modes, ({ one }) => ({
   setter: one(people, { fields: [modes.setBy], references: [people.id] }),

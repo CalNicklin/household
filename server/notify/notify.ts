@@ -54,7 +54,7 @@ export async function notify(rt: Runtime, raw: NotifyInput, jobId: string | null
 
 /** PRV-8: a named sitter is the only outside person the app can message, and only on a tap. */
 export async function messageSitter(rt: Runtime, sitter: string, text: string): Promise<void> {
-  const address = await rt.system("notify").household.sitterAddress({ name: sitter, channel: Channel.telegram });
+  const address = await rt.system("notify").household.contactAddress({ name: sitter, channel: Channel.telegram });
   if (address === null) throw new Error(`PRV-8: ${sitter} is not a named sitter with an address`);
   await assertAllowed(rt, Channel.telegram, address);
   await rt.ports.messenger.send(address, text, []);

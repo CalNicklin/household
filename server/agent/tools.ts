@@ -406,10 +406,10 @@ export function houseTools(scope: JobScope) {
       const date = dayIn(input.when, today());
       // PRO-2: never guess the day; a booking on the wrong day leaves the real night uncovered.
       if (date === null) return { booked: false, say: `Which day is ${input.sitter} doing? I couldn't tell from "${input.when}".` };
-      const booking = await api.household.recordSitterBooking({ sitter: input.sitter, date });
+      const booking = await api.household.recordBooking({ contact: input.sitter, date });
       scope.effects.closeRefs.push({ ref: `sitter:${date}`, status: "done" });
       replanToday();
-      return { booked: true, say: `Great, ${booking.sitter} is down for ${longDate(date)}.` };
+      return { booked: true, say: `Great, ${booking.contact} is down for ${longDate(date)}.` };
     }),
   });
 

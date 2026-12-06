@@ -2,7 +2,7 @@
  * QA-9: the practice household. Made-up people, calendar, parcels and supermarket account.
  * Automations are proven here before they touch the real house.
  */
-import { BacklogTag, Channel, NurseryEventKind, PersonRole, Practice, Weekday } from "@household/contracts";
+import { BacklogTag, Channel, ContactRole, NurseryEventKind, PersonRole, Practice, Weekday } from "@household/contracts";
 
 export const PRACTICE_HOUSEHOLD = "practice";
 export const PRACTICE_TZ = "Europe/London";
@@ -33,9 +33,10 @@ export const identities = [
   { personId: "tom", channel: Channel.mcp, address: "tom" },
 ] as const;
 
-export const sitters = [
-  { name: "Jess", knownFreeDays: [Weekday.tue, Weekday.fri], telegram: "2001" },
-  { name: "Marta", knownFreeDays: [], telegram: "2002" },
+/** GT-20: the practice household's contacts. Both are sitters, so both may be messaged on a tap (PRV-8). */
+export const contacts = [
+  { name: "Jess", role: ContactRole.sitter, metadata: { freeDays: [Weekday.tue, Weekday.fri] }, telegram: "2001" },
+  { name: "Marta", role: ContactRole.sitter, metadata: { freeDays: [] }, telegram: "2002" },
 ] as const;
 
 export const rules = [

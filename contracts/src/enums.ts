@@ -357,6 +357,14 @@ export const PersonRole = {
 export type PersonRole = ValueOf<typeof PersonRole>;
 export const zPersonRole = z.enum(PersonRole);
 
+/** GT-20: what a contact (someone outside the household) is to us. Only a sitter may ever be messaged (PRV-8). */
+export const ContactRole = {
+  sitter: "sitter",
+  other: "other",
+} as const;
+export type ContactRole = ValueOf<typeof ContactRole>;
+export const zContactRole = z.enum(ContactRole);
+
 export const Weekday = {
   mon: "mon",
   tue: "tue",

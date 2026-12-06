@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import {
+  ContactRole,
   RoutineMinutes,
   RoutineTimesPerWeek,
   RoutineTitle,
@@ -46,8 +47,27 @@ export const zPerson = z.object({
 });
 export type Person = z.infer<typeof zPerson>;
 
-export const zSitter = z.object({ id: z.string(), name: z.string(), knownFreeDays: z.array(zWeekday) });
-export type Sitter = z.infer<typeof zSitter>;
+/** GT-20: what we keep about a contact depends on their role. A sitter has the days they are usually free (PRO-1, LRN-4). */
+export const zSitterMetadata = z.strictObject({ freeDays: z.array(zWeekday).describe("The weekdays they are usually free, e.g. ['tue', 'fri']; empty when nobody has said.") });
+/** GT-20: nothing is kept about another contact yet beyond their name. */
+export const zOtherContactMetadata = z.strictObject({});
+/** GT-20: a role and its own metadata, checked together. */
+export const zContactRoleMetadata = z.discriminatedUnion("role", [
+  z.object({ role: z.literal(ContactRole.sitter), metadata: zSitterMetadata }),
+  z.object({ role: z.literal(ContactRole.other), metadata: zOtherContactMetadata }),
+]);
+export type ContactRoleMetadata = z.infer<typeof zContactRoleMetadata>;
+export type ContactMetadata = ContactRoleMetadata["metadata"];
+/** GT-20: each role's metadata schema, for code that has a role and metadata apart (a change to one of them). */
+export const zContactMetadataFor = { [ContactRole.sitter]: zSitterMetadata, [ContactRole.other]: zOtherContactMetadata } as const;
+/** GT-20: someone outside the household we know by name. Their identities (how to reach them) are not part of it (PRV-8). */
+export const zContact = z.discriminatedUnion("role", [
+  z.object({ id: z.string(), name: z.string(), role: z.literal(ContactRole.sitter), metadata: zSitterMetadata }),
+  z.object({ id: z.string(), name: z.string(), role: z.literal(ContactRole.other), metadata: zOtherContactMetadata }),
+]);
+export type Contact = z.infer<typeof zContact>;
+/** GT-21: a contact with the sitter role, as the babysitter rule (PRO-1) and LRN-4 read them. */
+export type Sitter = Extract<Contact, { role: typeof ContactRole.sitter }>;
 
 export const zRouting = z.record(zUrgency, zDeliveryChannel);
 export type Routing = z.infer<typeof zRouting>;
@@ -128,8 +148,9 @@ export const zNurseryEvent = z.object({
 });
 export type NurseryEvent = z.infer<typeof zNurseryEvent>;
 
-export const zSitterBooking = z.object({ id: z.string(), sitter: z.string(), date: zLocalDate, recordedBy: z.string() });
-export type SitterBooking = z.infer<typeof zSitterBooking>;
+/** GT-20, PRO-2: a contact booked for a day ("Hannah's doing Thursday"). `contact` is their name. */
+export const zBooking = z.object({ id: z.string(), contactId: z.string(), contact: z.string(), date: zLocalDate, recordedBy: z.string() });
+export type Booking = z.infer<typeof zBooking>;
 
 export const zWellbeingIdea = z.object({ id: z.string(), text: z.string(), createdBy: z.string() });
 export type WellbeingIdea = z.infer<typeof zWellbeingIdea>;

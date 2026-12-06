@@ -2,7 +2,7 @@
  * Facts about one day, worked out from inputs without a model: who is home when, daylight, dry
  * windows, and the one context line at the top of the screen (HOME-2).
  */
-import type { Arrival, CalendarEvent, LocalDate, Mode, NurseryEvent, NurseryTerm, Person, Rule, Sitter, SitterBooking } from "@household/contracts";
+import type { Arrival, Booking, CalendarEvent, LocalDate, Mode, NurseryEvent, NurseryTerm, Person, Rule, Sitter } from "@household/contracts";
 import { ModeKind, PersonRole } from "@household/contracts";
 import { getTimes } from "suncalc";
 import type { HourlyForecast } from "../ports.ts";
@@ -22,8 +22,10 @@ export type HouseFacts = {
   rules: Rule[];
   nurseryTerms: NurseryTerm[];
   nurseryEvents: NurseryEvent[];
+  /** GT-21: the contacts with the sitter role. */
   sitters: Sitter[];
-  sitterBookings: SitterBooking[];
+  /** GT-21: the bookings of those sitters. */
+  sitterBookings: Booking[];
   arrivals: Arrival[];
   /**
    * HOU-156: every mode in effect at some point in the window, including those set ahead. Read a

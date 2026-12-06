@@ -1,4 +1,4 @@
-import { type AnswerRoutinesInput, type ChangeRoutinesInput, type DraftRoutinesInput, LongTool, RoutineAnswer, Weekday } from "@household/contracts";
+import { type AnswerRoutinesInput, type ChangeRoutinesInput, ContactRole, type DraftRoutinesInput, LongTool, RoutineAnswer, Weekday } from "@household/contracts";
 import { z } from "zod";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
@@ -30,16 +30,16 @@ describe("PRO-2 through the real tool", () => {
   test("[PRO-2] 'Tuesday 3 November' (what the real model sent for \"Jess's doing Tuesday\") books Tuesday and clears Tuesday's warning", async () => {
     const { output, scope } = await sitterBooked({ sitter: "Jess", when: "Tuesday 3 November" });
     expect(output).toMatchObject({ booked: true, say: "Great, Jess is down for Tuesday 3 November." });
-    const bookings = await h.rt.system("t").household.sitterBookings();
-    expect(bookings.filter((b) => b.sitter === "Jess").map((b) => b.date)).toEqual(["2026-11-03"]);
+    const bookings = await h.rt.system("t").household.bookings({ role: ContactRole.sitter });
+    expect(bookings.filter((b) => b.contact === "Jess").map((b) => b.date)).toEqual(["2026-11-03"]);
     expect(scope.effects.closeRefs).toEqual([{ ref: "sitter:2026-11-03", status: "done" }]);
   });
 
   test("[PRO-2] a day it can't read books nothing and asks which day, instead of booking today", async () => {
-    const before = (await h.rt.system("t").household.sitterBookings()).length;
+    const before = (await h.rt.system("t").household.bookings()).length;
     const { output, scope } = await sitterBooked({ sitter: "Marta", when: "next week sometime" });
     expect(output).toMatchObject({ booked: false, say: 'Which day is Marta doing? I couldn\'t tell from "next week sometime".' });
-    expect((await h.rt.system("t").household.sitterBookings()).length).toBe(before);
+    expect((await h.rt.system("t").household.bookings()).length).toBe(before);
     expect(scope.effects.closeRefs).toEqual([]);
   });
 });
