@@ -1,13 +1,14 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
-import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, type TimerKind } from "@household/contracts";
+import { type ActionKind, AttachmentKind, Channel, type InboundMessage, JobStatus, Limits, type TimerKind } from "@household/contracts";
 import { type AgentResult, HouseAgent } from "../agent/agent.ts";
 import { isKeyRefused } from "../agent/model.ts";
 import { type Effects, emptyEffects, jobScope, type ToolCall } from "../agent/scope.ts";
 import { subjectFor } from "../agent/respond.ts";
 import { reply } from "../notify/notify.ts";
 import type { HeldPhoto } from "../runtime.ts";
+import { chatHistory, type ChatTurn, notKept, shownInChat } from "../rules/history.ts";
 import { routinesWords, waitingSince } from "../rules/routine.ts";
-import { localDate, longDate } from "../time.ts";
+import { localDate, longDate, startOfLocalDay } from "../time.ts";
 import { jobRuntime } from "./context.ts";
 import { modelKeyOf } from "./model-key.ts";
 import { applyEffects, type ReplanFailure } from "./effects.ts";
@@ -76,6 +77,21 @@ async function waitingWords(meta: Meta, messageId: string, now: Date): Promise<s
   return waiting.length === 0 ? null : routinesWords(waiting);
 }
 
+/**
+ * MOM-10: everything this person and the house said in the app today, before this message, so the
+ * model reads the day's chat as a chatbot would. Only the app's chat (other channels are their own),
+ * and never an email's words (PRV-3).
+ */
+async function earlierToday(meta: Meta, messageId: string, now: Date): Promise<ChatTurn[]> {
+  if (meta.person === null || meta.channel !== Channel.app) return [];
+  const rt = jobRuntime();
+  const since = startOfLocalDay(localDate(now, rt.timeZone), rt.timeZone).toISOString();
+  const exchanges = await rt.system("job").jobs.exchanges({ person: meta.person, since });
+  const day = exchanges.filter((e) => e.id === messageId || shownInChat(e)).map((e) => ({ id: e.id, said: e.tap ? null : e.redacted ? notKept : e.text, reply: e.reply?.text ?? null }));
+  // limit: chatHistoryChars
+  return chatHistory(day, messageId, Limits.chatHistoryChars.value);
+}
+
 async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<AgentStep> {
   const rt = jobRuntime();
   const scope = jobScope(rt, jobId, messageId, meta.person, meta.channel);
@@ -100,7 +116,9 @@ async function agentStep(jobId: string, messageId: string, meta: Meta): Promise<
     // PLT-6: the coordinator pulls only this person's memories of this house into the prompt.
     const memory = meta.person === null || meta.channel === Channel.email ? [] : await rt.ports.memory.recall({ household: rt.env.HOUSEHOLD_ID, person: meta.person }, words);
     const waiting = await waitingWords(meta, messageId, now);
+    const earlier = await earlierToday(meta, messageId, now);
     result = await orKeyRefused(() => agent.respond({
+      earlier,
       text: words,
       personName,
       channel: meta.channel,

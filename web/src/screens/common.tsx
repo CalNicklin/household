@@ -128,9 +128,6 @@ export function useBacklogTaps(): { done: (key: string, ref: string, title: stri
   };
 }
 
-/** HOU-159: how many of today's exchanges show when the conversation is open ("the last few"). */
-const SHOWN_EXCHANGES = 3;
-
 const WAITING = { heading: "Asking the house", title: null, detail: "One moment…" };
 
 /** The house's side of one exchange, as the conversation shows it. */
@@ -169,7 +166,8 @@ function TodaysConversation() {
     if (arrived) clearSaid();
   }, [arrived, clearSaid]);
   if (said !== null && !arrived) exchanges.push({ id: "pending", said: said.text, house: WAITING });
-  return <Conversation exchanges={exchanges.slice(-SHOWN_EXCHANGES)} total={exchanges.length} open={conversationOpen} onOpen={() => setConversationOpen(true)} onClose={() => setConversationOpen(false)} />;
+  // MOM-10: all of today's chat, scrolling, as a chatbot shows it.
+  return <Conversation exchanges={exchanges} total={exchanges.length} open={conversationOpen} onOpen={() => setConversationOpen(true)} onClose={() => setConversationOpen(false)} />;
 }
 
 export function FooterComposer({ placeholder, label }: { placeholder: string; label?: string }) {
