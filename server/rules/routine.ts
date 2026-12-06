@@ -56,19 +56,22 @@ export type Assumed = "timesPerWeek" | "minutes";
 /** A routine's parts as kept, and what had to give: a part assumed, a length kept within a session's bounds, or fewer sessions than days allow. */
 export type Kept<P> = { parts: P; assumed: Assumed[]; notes: string[] };
 
-/** Conditions that can never both hold: asked for together, they mean either, so neither is kept. */
-const EXCLUSIVE: readonly (readonly [RoutineCondition, RoutineCondition])[] = [
-  [RoutineCondition.weekdays, RoutineCondition.weekends],
-  [RoutineCondition.mornings, RoutineCondition.evenings],
+/**
+ * Conditions that can never both hold on one session. Weekdays with weekends is every day; mornings with
+ * evenings has no single time that is both, so neither is kept and the note says it may go at any time.
+ */
+const EXCLUSIVE: readonly (readonly [RoutineCondition, RoutineCondition, string])[] = [
+  [RoutineCondition.weekdays, RoutineCondition.weekends, "so it may go on any day"],
+  [RoutineCondition.mornings, RoutineCondition.evenings, "so it may go at any time of day: say mornings or evenings if one matters"],
 ];
 
 /** Days and conditions as they will be kept, and the days they leave it. */
 function daysAndConditions(conditions: readonly RoutineCondition[], days: readonly Weekday[], notes: string[]): Pick<RoutineParts, "conditions" | "days"> {
   const drop = new Set<RoutineCondition>();
-  for (const [a, b] of EXCLUSIVE) {
+  for (const [a, b, so] of EXCLUSIVE) {
     if (!conditions.includes(a) || !conditions.includes(b)) continue;
     drop.add(a).add(b);
-    notes.push(`${RoutineConditionLabel[a].toLowerCase()} and ${RoutineConditionLabel[b].toLowerCase()} can't both hold, so it may go in either`);
+    notes.push(`${RoutineConditionLabel[a].toLowerCase()} and ${RoutineConditionLabel[b].toLowerCase()} can't both hold, ${so}`);
   }
   const known = Object.values(RoutineCondition).filter((c) => conditions.includes(c) && !drop.has(c));
   const named = WeekdayOrder.filter((d) => days.includes(d));
@@ -81,6 +84,8 @@ function daysAndConditions(conditions: readonly RoutineCondition[], days: readon
  */
 function daysThrough(current: readonly Weekday[], conditions: readonly RoutineCondition[] | undefined): readonly Weekday[] {
   if (conditions === undefined || current.length === 0) return current;
+  // Both together are every day: the days it has stay.
+  if (conditions.includes(RoutineCondition.weekdays) && conditions.includes(RoutineCondition.weekends)) return current;
   const within = conditions.includes(RoutineCondition.weekdays) ? WEEKDAYS : conditions.includes(RoutineCondition.weekends) ? WEEKEND_DAYS : null;
   if (within === null) return current;
   const left = current.filter((d) => within.includes(d));
@@ -89,7 +94,12 @@ function daysThrough(current: readonly Weekday[], conditions: readonly RoutineCo
 
 /** A name as the house lists it: no list punctuation or leading number, which would muddle "1. Workout; 2. MTB". */
 function titleOf(title: string): string {
-  const plain = title.replace(/^\s*\d+\s*[.)]\s*/, "").replace(/[;:]+/g, " ").replace(/\s+/g, " ").trim();
+  // "2) Fingerboard" or "Run; 3. Yoga" lose their list numbers; "2.5k swim" keeps its 2.5.
+  const plain = title
+    .replace(/[;:]+/g, " ")
+    .replace(/(^|\s)\d+\s*[.)](?=\s|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   return plain === "" ? title.trim() : plain;
 }
 

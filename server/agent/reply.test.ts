@@ -13,4 +13,9 @@ describe("MOM-9: a reply is at most three sentences", () => {
       "Here's what I understood: Workout, 3 times a week. I assumed 30 minutes. Shall I save it, or is there anything to change?",
     );
   });
+
+  test("[MOM-9] a number like 1.5 is never taken for the end of a sentence", () => {
+    expect(clampReply("Changed: MTB, 1.5 hours. Changed: Run. Changed: Walk. Shall I make it 2.5 hours?", false)).toBe("Changed: MTB, 1.5 hours. Changed: Run. Shall I make it 2.5 hours?");
+    expect(clampReply("It's 1.5 hours.", false)).toBe("It's 1.5 hours.");
+  });
 });

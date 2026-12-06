@@ -77,11 +77,18 @@ describe("RTN-1: what someone asks for that can't be kept as said", () => {
     const kept = routineFromWords({ title: "Walk", conditions: [RoutineCondition.weekdays, RoutineCondition.weekends, RoutineCondition.dry] });
     expect(kept.parts.conditions).toEqual([RoutineCondition.dry]);
     expect(kept.notes).toHaveLength(1);
-    expect(routineFromWords({ title: "Stretch", conditions: [RoutineCondition.mornings, RoutineCondition.evenings] }).parts.conditions).toEqual([]);
+    const either = routineFromWords({ title: "Stretch", conditions: [RoutineCondition.mornings, RoutineCondition.evenings] });
+    expect(either.parts.conditions).toEqual([]);
+    expect(either.notes).toEqual(["mornings and evenings can't both hold, so it may go at any time of day: say mornings or evenings if one matters"]);
+    // Weekdays and weekends asked for on a routine with days: every day, so the days it has stay.
+    const mtb = routine({ timesPerWeek: 2, days: [mon, wed, fri, sat, sun] });
+    expect(changeFromWords(mtb, { conditions: [RoutineCondition.weekdays, RoutineCondition.weekends] }).parts).toEqual({});
   });
 
   test("[RTN-1] a name keeps no list punctuation or leading number, so the numbered waiting list stays clear", () => {
-    expect(routineFromWords({ title: "Run; 3. Yoga: every day" }).parts.title).toBe("Run 3. Yoga every day");
+    expect(routineFromWords({ title: "Run; 3. Yoga: every day" }).parts.title).toBe("Run Yoga every day");
+    expect(routineFromWords({ title: "2.5k swim" }).parts.title).toBe("2.5k swim");
+    expect(routineFromWords({ title: "1.5 mile run" }).parts.title).toBe("1.5 mile run");
     expect(routineFromWords({ title: "2) Fingerboard" }).parts.title).toBe("Fingerboard");
     expect(changeFromWords(routine(), { title: "MTB: long" }).parts).toEqual({ title: "MTB long" });
   });

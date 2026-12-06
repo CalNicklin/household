@@ -8,7 +8,8 @@ import { Limits } from "@household/contracts";
 export function clampReply(text: string, more: boolean): string {
   const trimmed = text.trim();
   if (more) return trimmed;
-  const sentences = trimmed.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) ?? [trimmed];
+  // A sentence ends at . ! or ? before a space or the end, so "1.5 hours" is never split.
+  const sentences = trimmed.match(/[\s\S]*?[.!?]+(?=\s|$)\s*|[\s\S]+$/g) ?? [trimmed];
   // limit: replyMaxSentences
   const max = Limits.replyMaxSentences.value;
   if (sentences.length <= max) return trimmed;

@@ -238,10 +238,11 @@ function changes(text: string, waiting: readonly RoutineParts[]): Call[] {
     const routine = whichRoutine(sentence, waiting);
     const change = readChange(sentence, routine ?? { timesPerWeek: 1, conditions: [], days: [] });
     if (change === null) return [];
-    // A number past the list (within what the tool takes), as a real model's wrong number would be.
+    // A number past the list, as a real model's wrong number would be; with the list full there is
+    // none the tool takes, so that change isn't sent.
     // limit: routinesPerMessage
-    const past = Math.min(waiting.length + 1, Limits.routinesPerMessage.value);
-    return [{ routine: routine === null ? past : waiting.indexOf(routine) + 1, ...change }];
+    if (routine === null) return waiting.length < Limits.routinesPerMessage.value ? [{ routine: waiting.length + 1, ...change }] : [];
+    return [{ routine: waiting.indexOf(routine) + 1, ...change }];
   });
   return entries.length === 0 ? [] : [{ tool: "change_routines", input: { changes: entries } }];
 }

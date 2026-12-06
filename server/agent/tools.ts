@@ -413,10 +413,12 @@ export function houseTools(scope: JobScope) {
       if (scope.withPhoto) return { changed: [], say: PHOTO_IS_NOT_A_REPLY };
       const waiting = await waitingRoutines();
       if (waiting.length === 0) return { changed: [], say: NOTHING_WAITING };
-      // Entries for the same routine are one change, the later part winning; with one routine waiting, every change is to it.
+      // Entries for the same routine are one change, the later part winning. With one routine waiting and
+      // every entry naming the same number, that change is to it; different numbers mean asking which.
+      const oneNumber = new Set(input.changes.map((c) => c.routine)).size === 1;
       const byRoutine = new Map<number, RoutineChangeFromWords>();
       for (const c of input.changes) {
-        const n = waiting.length === 1 ? 1 : c.routine;
+        const n = waiting.length === 1 && oneNumber ? 1 : c.routine;
         byRoutine.set(n, { ...byRoutine.get(n), ...c, routine: n });
       }
       // Each change to a routine that is waiting is made; one naming no waiting routine is left, and said.

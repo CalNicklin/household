@@ -196,4 +196,12 @@ describe("RTN-1 through the real tools, with the parts a model reads from Cal's 
     await draft({ routines: [{ title: "Yoga" }] }, {});
     expect(await change({ changes: [{ routine: 3, minutes: 60 }] }, {})).toMatchObject({ changed: [{ routine: 1, title: "Yoga", readBack: "once a week, 1 hour" }] });
   });
+
+  test("[RTN-1] with one routine waiting, changes naming two different numbers aren't folded into it: the house asks which", async () => {
+    const draft = priyasTools(3).draft_routines.execute;
+    const change = priyasTools(4).change_routines.execute;
+    if (draft === undefined || change === undefined) throw new Error("no execute");
+    await draft({ routines: [{ title: "Pilates" }] }, {});
+    expect(await change({ changes: [{ routine: 1, minutes: 40 }, { routine: 2, minutes: 90 }] }, {})).toMatchObject({ changed: [{ routine: 1, title: "Pilates", readBack: "once a week, 40 min" }], say: "Changed: Pilates, once a week, 40 min. Which one did you mean for the other change? Pilates." });
+  });
 });
