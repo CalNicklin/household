@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { evidence, expect, login, reset, test, underServiceWorker } from "./fixtures.ts";
+import { evidence, expect, login, reset, test } from "./fixtures.ts";
 
 /**
  * HOU-159: talking to the house from any screen: a Send button, a mic that says what it is doing,
@@ -10,8 +10,8 @@ const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true },
 } as const;
 
-async function open(browser: Browser, size: keyof typeof SIZES, baseURL: string | undefined, init?: () => void): Promise<Page> {
-  const ctx = await browser.newContext({ ...SIZES[size], ...(baseURL === undefined ? {} : { baseURL }) });
+async function open(browser: Browser, size: keyof typeof SIZES, baseURL: string | undefined, init?: () => void, serviceWorkers: "allow" | "block" = "allow"): Promise<Page> {
+  const ctx = await browser.newContext({ ...SIZES[size], serviceWorkers, ...(baseURL === undefined ? {} : { baseURL }) });
   const page = await ctx.newPage();
   if (init !== undefined) await page.addInitScript(init);
   await login(page);
@@ -98,11 +98,11 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-8] (HOU-149) the composer holds still while a screen's content arrives, so a tap on it then still lands (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
-    const page = await open(browser, size, baseURL);
+    // No service worker: it would fetch Week's content itself, where the page's routes can't hold it back.
+    const page = await open(browser, size, baseURL, undefined, "block");
     await typeAndSend(page, "what should I prioritise today?");
     await expect(answer(page).getByText("The one thing")).toBeVisible();
     // Week's content is held back until the composer has been measured, as on a slow connection.
-    await underServiceWorker(page);
     let release: (() => void) | undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -114,15 +114,15 @@ for (const size of ["ipad", "phone"] as const) {
     await page.goto("/week");
     const toggle = page.getByRole("button", { name: "Today with the house · 1" });
     await expect(toggle).toBeVisible();
-    // The week really is held back while the composer is measured: without it the test proves nothing.
     const monday = page.getByRole("region", { name: "Monday 2 November" });
-    await expect(monday).toHaveCount(0);
     // Where it is up and down: its width can change by a hair when the web font arrives.
     const place = async () => {
       const r = await toggle.boundingBox();
       return { x: r?.x, y: r?.y, height: r?.height };
     };
     const before = await place();
+    // The week was still held back once the composer had been measured: without it the test proves nothing.
+    expect(await monday.count()).toBe(0);
     release?.();
     await expect(monday).toBeVisible();
     expect(await place()).toEqual(before);
