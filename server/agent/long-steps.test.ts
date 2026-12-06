@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { shoppingQuestion } from "../rules/shopping.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
 import { localDate } from "../time.ts";
+import type { Effect } from "./effects.ts";
 import { longStepKey, runLongStep } from "./long-steps.ts";
 import { jobScope } from "./scope.ts";
 
@@ -45,10 +46,11 @@ describe("PLT-10: the shop tool's long step returns ordinary effects for the job
     const { effects, report } = await runLongStep(h.rt, { tool: LongTool.shop, requestId: id, sku: null }, "priya");
     expect((await h.ports.shopping.basket()).items).toEqual(before);
     expect((await h.rt.system("t").shopping.get({ id }))?.status).toBe(ShoppingStatus.needsChoice);
-    expect(effects.notify).toHaveLength(1);
-    expect(effects.notify[0]?.actions.map((a) => a.value).sort()).toEqual(["oat-1l", "oat-semi-1l"]);
-    expect(effects.replan).toEqual([localDate(h.ports.clock.now(), h.rt.timeZone)]);
-    expect(effects.long).toEqual([]);
+    const of = <T extends Effect["type"]>(type: T) => effects.filter((e): e is Extract<Effect, { type: T }> => e.type === type);
+    expect(of("notify")).toHaveLength(1);
+    expect(of("notify")[0]?.notify.actions.map((a) => a.value).sort()).toEqual(["oat-1l", "oat-semi-1l"]);
+    expect(of("replan").map((e) => e.date)).toEqual([localDate(h.ports.clock.now(), h.rt.timeZone)]);
+    expect(of("long")).toEqual([]);
     expect(report).toMatchObject({ tool: LongTool.shop, key: `${id}:item`, outcome: "needs-choice" });
     const run = await h.rt.system("t").shopping.run({ id: report.runId ?? "" });
     expect(run?.log[0]).toMatchObject({ at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), line: expect.stringContaining("oatly") });
@@ -58,7 +60,7 @@ describe("PLT-10: the shop tool's long step returns ordinary effects for the job
     const id = await request("bananas");
     const added = await runLongStep(h.rt, { tool: LongTool.shop, requestId: id, sku: null }, "priya");
     expect(added.report.outcome).toBe("added");
-    expect(added.effects.notify).toEqual([]);
+    expect(added.effects.filter((e) => e.type === "notify")).toEqual([]);
     const oatly = await request("oatly");
     const answered = await runLongStep(h.rt, { tool: LongTool.shop, requestId: oatly, sku: "oat-semi-1l" }, "priya");
     expect(answered.report.key).toBe(`${oatly}:oat-semi-1l`);

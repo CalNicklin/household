@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ActionKind } from "@household/contracts";
+import { ActionKind, HandlerKind } from "@household/contracts";
 import { chatHistory, notKept, shownInChat } from "./history.ts";
 
 const day = [
@@ -8,7 +8,7 @@ const day = [
   { id: "m3", said: "Bike!!!", reply: null },
 ];
 
-const tap = (action: ActionKind, toolCalls: { tool: string; input: unknown }[] = []) => ({ tap: true, action, job: { toolCalls } });
+const tap = (action: ActionKind, toolCalls: { tool: string; kind?: string; input: unknown }[] = []) => ({ tap: true, action, job: { toolCalls } });
 
 const long = (id: string) => ({ id, said: "x".repeat(40), reply: "y".repeat(40) });
 
@@ -59,9 +59,17 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
     expect(shownInChat(tap(ActionKind.accept))).toBe(true);
     expect(shownInChat(tap(ActionKind.retime))).toBe(true);
     expect(shownInChat(tap(ActionKind.cancel))).toBe(true);
-    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "backlog:b1" } }]))).toBe(true);
-    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "reminder:r1" } }]))).toBe(false);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: "card", input: { ref: "backlog:b1" } }]))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: "reminder", input: { ref: "reminder:r1" } }]))).toBe(false);
     expect(shownInChat(tap(ActionKind.notToday))).toBe(false);
     expect(shownInChat(tap(ActionKind.snooze))).toBe(false);
+  });
+});
+
+describe("GT-19: the chat reads a tool call's kind, never an old tool name", () => {
+  test("[GT-19][HOU-179] a Done on a card shows when its call's kind is card and its ref a backlog item; an untyped call never does", () => {
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: HandlerKind.card, input: { ref: "backlog:1" } }]))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: HandlerKind.card, input: { ref: "event:1" } }]))).toBe(false);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "backlog:1" } }]))).toBe(false);
   });
 });

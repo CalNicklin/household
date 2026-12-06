@@ -1,18 +1,22 @@
 /** Router inputs (CODE-5). Outputs are the records in domain.ts and blocks.ts. */
 import { z } from "zod";
 import { zBlock } from "./blocks.ts";
-import { zArrival, zCalendarCopy, zCalendarWatch, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zTelegramUserId } from "./domain.ts";
-import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zMeridiem, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zPartOfDay, zReminderDay, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
+import { zArrival, zCalendarCopy, zCalendarWatch, zContactRoleMetadata, zHourlyForecast, zJob, zLearningEvent, zListItem, zLocalTime, zNurseryEvent, zOtherContactMetadata, zPersonSettings, zProductOption, zQuestion, zRhythm, zRoutineParts, zRoutineSession, zRuleSpec, zSitterMetadata, zTelegramUserId } from "./domain.ts";
+import { LongTool, RoutineTimesPerWeek, RoutineTitle, zActionKind, zBacklogTag, zChannel, zContactRole, zDayPart, zDeliveryChannel, zListWriteOutcome, zLongTool, zModeKind, zModelKeyCheck, zModelProvider, zNotificationStatus, zRoutineAnswer, zRoutineCondition, zShoppingStatus, zTimerKind, zWeekday } from "./enums.ts";
 import { Limits } from "./limits.ts";
 import { zInboundMessage, zIsoDateTime, zLocalDate, zNotifyInput } from "./message.ts";
+import { zCron } from "./tools.ts";
 
 export const zIdInput = z.object({ id: z.string() });
 export const zPersonInput = z.object({ person: z.string() });
 /** `index`: which capture of its message this is (0 = the first), so a retried job finds each item again (HOU-148). */
-export const zBacklogCreateInput = z.object({ text: z.string().min(1), tags: z.array(zBacklogTag), createdVia: zChannel, sourceMessage: z.string(), index: z.number().int().min(0).optional() });
+export const zBacklogCreateInput = z.object({ text: z.string().min(1), tags: z.array(zBacklogTag), neededBy: zIsoDateTime.optional(), createdVia: zChannel, sourceMessage: z.string(), index: z.number().int().min(0).optional() });
 /** CAP-10: the most a reminder's words may be, so the list of them in each prompt stays small (OWASP LLM10). */
 export const ReminderText = { maxChars: 200 } as const;
-/** CAP-10: a reminder from the message being handled; `index` as for a capture (HOU-148). */
+/**
+ * CAP-10: a reminder from the message being handled; `index` as for a capture (HOU-148). GT-14: with
+ * `cron` it repeats, and `date` and `time` are its first occurrence (one of the cron's own times).
+ */
 export const zRemindInput = z.object({
   text: z.string().min(1).max(ReminderText.maxChars),
   for: z.array(z.string()).min(1),
@@ -21,60 +25,12 @@ export const zRemindInput = z.object({
   createdVia: zChannel,
   sourceMessage: z.string(),
   index: z.number().int().min(0).optional(),
+  cron: zCron.optional(),
 });
+/** GT-14: one occurrence of a repeating reminder: its day and time. */
+export const zReminderOccurrence = z.object({ date: z.iso.date(), time: zLocalTime });
+export type ReminderOccurrence = z.infer<typeof zReminderOccurrence>;
 export const zLocalDateRangeInput = z.object({ from: z.iso.date(), to: z.iso.date() });
-/**
- * CAP-10: when a reminder is for, as the model read it from someone's words. Rules turn these into a day
- * and a time (server/rules/remind.ts): nothing said is later today with no time.
- */
-export const zReminderWhenFromWords = z.object({
-  day: z
-    .union([zReminderDay, zWeekday, z.iso.date()])
-    .optional()
-    .describe("The day they said: 'today' (also for 'tonight', 'later'), 'tomorrow', a weekday ('wed' for 'Wednesday': the next one, today included), or a date they named as YYYY-MM-DD. Leave out if they named no day."),
-  clock: z
-    .object({
-      hour: z.number().int().min(0).max(23).describe("The hour as they said it: 8 for 'at 8' or '8pm', 19 for '19:15', 7 for '730'."),
-      minute: z.number().int().min(0).max(59).optional().describe("Minutes past the hour: 30 for '7:30' or '730'. Leave out for 'at 8'."),
-      meridiem: zMeridiem.optional().describe("am or pm, only if they said it. Leave out for 'at 8': the house works out which 8 o'clock."),
-    })
-    .optional()
-    .describe("A clock time, only if they said one."),
-  partOfDay: zPartOfDay
-    .optional()
-    .describe("A part of the day they said: morning, midday (also noon, lunchtime), afternoon, evening, tonight. Give it with a clock time too ('tonight at 8'), so 8 is evening."),
-  inMinutes: z
-    .number()
-    .int()
-    .min(1)
-    .max(7 * 24 * 60)
-    .optional()
-    .describe("For 'in an hour' (60), 'in half an hour' (30), 'in 20 minutes' (20). Leave out day, clock and partOfDay then."),
-});
-export type ReminderWhenFromWords = z.infer<typeof zReminderWhenFromWords>;
-/** CAP-10: the agent's remind input. */
-export const zRemindFromWordsInput = zReminderWhenFromWords.extend({
-  text: z.string().trim().min(1).max(ReminderText.maxChars).describe("The thing to do, in their words without 'remind me to': 'Call the dentist', 'Put the bins out'."),
-  for: z
-    .array(z.string().trim().min(1).max(40))
-    .max(10)
-    .optional()
-    .describe("Who: 'me', 'us' (every adult), or adults by the name the house knows them by. Leave out for 'me'."),
-});
-export type RemindFromWordsInput = z.infer<typeof zRemindFromWordsInput>;
-/** HOU-174: a change to one reminder in 'Reminders coming up': its number, and its new day or time. */
-// limit: remindersListed
-export const zReminderChangeFromWords = zReminderWhenFromWords.extend({
-  reminder: z.number().int().min(1).max(Limits.remindersListed.value).describe("The reminder's number in 'Reminders coming up'."),
-  noTime: z.boolean().optional().describe("true for 'later', 'any time', 'no time': it stays on its day with no time."),
-});
-export type ReminderChangeFromWords = z.infer<typeof zReminderChangeFromWords>;
-// limit: remindersListed
-export const zChangeRemindersInput = z.object({ changes: z.array(zReminderChangeFromWords).min(1).max(Limits.remindersListed.value) });
-export type ChangeRemindersInput = z.infer<typeof zChangeRemindersInput>;
-// limit: remindersListed
-export const zCancelRemindersInput = z.object({ reminders: z.array(z.number().int().min(1).max(Limits.remindersListed.value)).min(1).max(Limits.remindersListed.value).describe("The numbers in 'Reminders coming up' of each reminder to cancel.") });
-export type CancelRemindersInput = z.infer<typeof zCancelRemindersInput>;
 
 /**
  * HOU-174: a person moves or re-times a reminder, or cancels it, when they ask. A job may do it only
@@ -91,9 +47,26 @@ export const zUpcomingRemindersInput = z.object({ from: z.iso.date(), closed: z.
  * CAP-10: "Not now" or "Later" moves a reminder to another day, keeping its time. HOU-177: only from the
  * message of the person who tapped it (PRV-1), like a change or cancel.
  */
-export const zReminderMoveInput = z.object({ id: z.string(), date: z.iso.date(), sourceMessage: z.string() });
-/** CAP-10: Done on a reminder. HOU-177: only from the message of the person who tapped it (PRV-1). */
-export const zReminderDoneInput = z.object({ id: z.string(), sourceMessage: z.string() });
+export const zReminderMoveInput = z.object({
+  id: z.string(),
+  date: z.iso.date(),
+  sourceMessage: z.string(),
+  /** GT-14: the occurrence of a repeating reminder that was tapped; one already past is left as it is. */
+  occurrence: zReminderOccurrence.optional(),
+});
+/**
+ * CAP-10: Done on a reminder. HOU-177: only from the message of the person who tapped it (PRV-1). GT-14:
+ * Done on a repeating one closes only `occurrence` (left as it is when that one is already past) and
+ * moves it on to `next`, one of its own times after it; null when its cron never comes round again.
+ */
+export const zReminderDoneInput = z.object({ id: z.string(), sourceMessage: z.string(), occurrence: zReminderOccurrence.optional(), next: zReminderOccurrence.nullable().optional() });
+/**
+ * GT-14: the reminders timer moves a repeating reminder on from `from` (its occurrence now) to `to`, a
+ * later one of its own times, once `from` is over: its day has ended, or a later time has come.
+ */
+export const zReminderAdvanceInput = z.object({ id: z.string(), from: z.object({ date: z.iso.date(), time: zLocalTime.nullable() }), to: zReminderOccurrence });
+/** GT-14: open repeating reminders on or before `to`, for the reminders timer to move on. */
+export const zRepeatingRemindersInput = z.object({ to: z.iso.date() });
 /** HOU-179: Done on a backlog item, as a reminder's: only from the message of the person who tapped it (PRV-1). */
 export const zBacklogDoneInput = z.object({ id: z.string(), sourceMessage: z.string() });
 /** CAP-10: open reminders with no time from before `today` become backlog items. */
@@ -149,11 +122,13 @@ export type ChangeRoutinesInput = z.infer<typeof zChangeRoutinesInput>;
 export type AnswerRoutinesInput = { answer: z.infer<typeof zRoutineAnswer> };
 export const zAnswerRoutinesInput = z.object({ answer: zRoutineAnswer.describe("save: they said yes ('yes', 'save them', 'looks good'). discard: they said no ('no', 'forget it', 'not these').") });
 
-/** RTN-1: the routines the house understood from one message, kept as drafts until their owner saves them. */
+/** RTN-1: one routine the house understood from a message, kept as a draft until its owner saves it; `index` is its position among that message's (HOU-148). */
+// limit: routinesPerMessage
 export const zRoutineDraftInput = z.object({
-  routines: z.array(zRoutineParts).min(1),
+  routine: zRoutineParts,
   createdVia: zChannel,
   sourceMessage: z.string(),
+  index: z.number().int().min(0).max(Limits.routinesPerMessage.value - 1),
 });
 /**
  * RTN-1: a change to one part of a routine still waiting to be saved, said in the chat ("make it four
@@ -206,7 +181,31 @@ export const zStoreModelKeyInput = z.object({ sealed: z.string().min(1), last4: 
 export const zSetModelKeyOutput = z.object({ result: zModelKeyCheck });
 export const zRuleCreateInput = z.object({ spec: zRuleSpec });
 export const zRuleUpdateInput = z.object({ id: z.string(), spec: zRuleSpec });
-export const zSitterBookingInput = z.object({ sitter: z.string(), date: z.iso.date() });
+/** GT-21: contacts, all of them or those with one role. */
+export const zContactsInput = z.object({ role: zContactRole.optional() }).optional();
+/** PRV-8: a contact's address on a channel, found by their name. */
+export const zContactAddressInput = z.object({ name: z.string(), channel: z.string() });
+/** PRO-2: "Hannah's doing Thursday": `contact` is the sitter's name as they said it. */
+export const zBookingInput = z.object({ contact: z.string(), date: z.iso.date() });
+/** GT-22: the most a contact's name may be; a name, not a description. */
+export const ContactName = { maxChars: 60 } as const;
+const zContactName = z.string().trim().min(1).max(ContactName.maxChars).describe("Their name as people in the house call them, e.g. 'Hannah'. Never an adult's name.");
+/**
+ * GT-22: someone a person told us about. A job adds one only from the message it is handling
+ * (`sourceMessage`, PRV-1). It never carries an identity: those come only from the seed or Settings (PRV-8).
+ */
+export const zContactAddInput = z.intersection(z.object({ name: zContactName, sourceMessage: z.string().optional() }), zContactRoleMetadata);
+/**
+ * GT-22: a change to a contact. Left out is unchanged; a new role with no metadata starts that role's
+ * metadata empty. Metadata is checked against the role the contact ends up with.
+ */
+export const zContactChangeInput = z.object({
+  id: z.string(),
+  name: zContactName.optional(),
+  role: zContactRole.optional(),
+  metadata: z.union([zSitterMetadata, zOtherContactMetadata]).optional(),
+  sourceMessage: z.string().optional(),
+});
 export const zNurseryEventInput = zNurseryEvent.omit({ id: true });
 export const zWellbeingIdeaInput = z.object({ text: z.string().min(1) });
 export const zDateRangeInput = z.object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) });

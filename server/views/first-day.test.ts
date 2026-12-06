@@ -1,13 +1,14 @@
-import { BlockType, Section, TimerKind } from "@household/contracts";
+import { BacklogTag, BlockType, HandlerKind, Section, TimerKind, ViewKind } from "@household/contracts";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { truncateAndSeed } from "../../practice/seed.ts";
 import type { HttpEnv } from "../adapters/registry.ts";
+import { planDay } from "../jobs/plan-day.ts";
 import { firstDayBlocks } from "../planner/first-day.ts";
 import type { TestHousehold } from "../testing/household.ts";
 import { householdWithApp, loginCookie } from "../testing/http.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal, localDate } from "../time.ts";
-import { conversationView } from "./conversation.ts";
 import { screenView } from "./screen.ts";
 
 let h: TestHousehold;
@@ -23,6 +24,19 @@ afterAll(async () => h.close());
 const today = () => localDate(h.ports.clock.now(), h.rt.timeZone);
 /** The practice clock is frozen; step it so each reply is the newest one. */
 const tick = () => h.ports.clock.set(new Date(h.ports.clock.now().getTime() + 60_000).toISOString(), true);
+
+let messages = 0;
+/** One of Priya's messages: the tools as the model calls them. */
+const turn = async () => agentTools(h.rt, "priya", { message: `first-day-${++messages}` });
+/** "If I do one thing, what should it be?", as the model asks the look tool: the one thing and what is said. */
+const oneThing = async () => (await turn()).call("look", { view: ViewKind.oneThing });
+/** A job said, as the model gives it to the add tool with the tags it read; what the job is left to do after. */
+async function addJob(text: string, tags: BacklogTag[]) {
+  const { call, scope } = await turn();
+  await call("add", { kind: HandlerKind.backlog, items: [{ text, attrs: { tags } }] });
+  return scope.effects;
+}
+let redraw: Awaited<ReturnType<typeof addJob>> = [];
 
 async function until<T>(read: () => Promise<T | null>): Promise<T> {
   for (let i = 0; i < 200; i++) {
@@ -65,15 +79,13 @@ describe("a new or quiet house", () => {
     expect(view.blocks.at(-1)?.type).toBe(BlockType.composer);
   });
 
-  test("[MOM-2] (HOU-149) 'what should I prioritise today?' on an empty house is one plain answer, never an error or a list", async () => {
+  test("[MOM-2] (HOU-149) the one thing on an empty house is one plain answer, never an error or a list", async () => {
     tick();
-    const a = await h.sayAndWait("what should I prioritise today?");
-    const reply = (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
-    expect(reply).not.toContain("?");
-    expect(reply.split(/(?<=[.!])\s+/).length).toBeLessThanOrEqual(3);
-    const latest = (await conversationView(h.rt, "priya")).at(-1)?.reply;
+    const { say, data } = await oneThing();
+    expect(say).not.toContain("?");
+    expect(say.split(/(?<=[.!])\s+/).length).toBeLessThanOrEqual(3);
     // Monday morning is dry and nobody is known to be out, so the washing rule is the one thing.
-    expect(latest?.pick).toEqual({ title: "Hang the washing out", why: expect.stringMatching(/dry/i) });
+    expect(data).toMatchObject({ title: "Hang the washing out", why: expect.stringMatching(/dry/i) });
   });
 
   test("[MOM-2] (HOU-149) with nothing at all to suggest, the answer is 'Nothing pressing today'", async () => {
@@ -82,24 +94,21 @@ describe("a new or quiet house", () => {
     tick();
     await h.wait(await h.tap(washing !== undefined && "ref" in washing ? washing.ref : "", "not-today"));
     tick();
-    const a = await h.sayAndWait("what should I prioritise today?");
-    expect((await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text).toBe("Nothing pressing today. No rule, calendar entry or quick backlog job needs doing now.");
-    const latest = (await conversationView(h.rt, "priya")).at(-1)?.reply;
-    expect(latest?.pick).toEqual({ title: "Nothing pressing today", why: "No rule, calendar entry or quick backlog job needs doing now." });
+    expect(await oneThing()).toMatchObject({
+      data: { ref: null, title: "Nothing pressing today", why: "No rule, calendar entry or quick backlog job needs doing now." },
+      say: "Nothing pressing today. No rule, calendar entry or quick backlog job needs doing now.",
+    });
   });
 
   test("[MOM-2] (HOU-149) once a few jobs are said, the one thing is the oldest small one, with its reason", async () => {
     tick();
-    await h.sayAndWait("ring the dentist");
+    await addJob("Ring the dentist", [BacklogTag.quick, BacklogTag.phoneCall, BacklogTag.officeHours]);
     tick();
-    await h.sayAndWait("fix the gate");
+    redraw = await addJob("Fix the gate", [BacklogTag.short]);
     tick();
-    const a = await h.sayAndWait("if I do one thing, what should it be?");
-    const reply = (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
-    expect(reply).toMatch(/^Ring the dentist\. /);
-    const latest = (await conversationView(h.rt, "priya")).at(-1)?.reply;
-    expect(latest?.pick?.title).toBe("Ring the dentist");
-    expect(latest?.pick?.why).toMatch(/oldest|fifteen minutes/);
+    const { say, data } = await oneThing();
+    expect(say).toMatch(/^Ring the dentist\. /);
+    expect(data).toMatchObject({ title: "Ring the dentist", why: expect.stringMatching(/oldest|fifteen minutes/) });
   });
 
   test("[HOME-4] (HOU-149) 'Not now' on a Getting started card hides it, and nothing is learned or remembered from it", async () => {
@@ -113,23 +122,22 @@ describe("a new or quiet house", () => {
 
   test("[PRO-7][MOM-2] (HOU-149) the thin-house fallback waits out the asker's own quiet hours, not the defaults", async () => {
     const at = (hour: number) => h.ports.clock.set(atLocal(today(), hour, 0, h.rt.timeZone).toISOString(), true);
-    const ask = async () => {
-      const a = await h.sayAndWait("what should I prioritise today?");
-      return (await h.rt.system("t").jobs.replyFor({ id: a.messageId }))?.text ?? "";
-    };
     at(21);
-    await h.sayAndWait("descale the kettle");
+    await addJob("Descale the kettle", [BacklogTag.quick]);
     await h.rt.as({ kind: "person", person: "priya" }).household.updateMySettings({ quietStartHour: 0, quietEndHour: 6 });
     // 23:00 is past the day's last slot, so only the fallback can answer; 23:00 is inside the defaults' quiet hours, not Priya's.
     at(23);
-    expect(await ask()).toMatch(/^Descale the kettle\. /);
+    expect((await oneThing()).say).toMatch(/^Descale the kettle\. /);
     await h.rt.as({ kind: "person", person: "priya" }).household.updateMySettings({ quietStartHour: 21, quietEndHour: 7 });
     at(23);
     tick();
-    expect(await ask()).toMatch(/^Nothing pressing today\./);
+    expect((await oneThing()).say).toMatch(/^Nothing pressing today\./);
   });
 
   test("[HOME-3] (HOU-149) saying a job redraws today at once, so 'the backlog is empty' is never left up", async () => {
+    // Adding a job leaves its job a redraw of today, which the job does once the reply has gone.
+    expect(redraw).toContainEqual({ type: "replan", date: today() });
+    await planDay(today(), "test", null);
     const ids = (await screenView(h.rt, "priya", today())).blocks.map((b) => b.id);
     expect(ids).not.toContain("start:backlog");
     expect(ids).toContain("start:calendar");

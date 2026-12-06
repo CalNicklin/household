@@ -1,5 +1,5 @@
-import type { Browser, Page } from "@playwright/test";
-import { evidence, expect, login, reset, test } from "./fixtures.ts";
+import type { APIRequestContext, Browser, Page } from "@playwright/test";
+import { evidence, expect, login, reset, script, test } from "./fixtures.ts";
 
 /**
  * HOU-159: talking to the house from any screen: a Send button, a mic that says what it is doing,
@@ -25,6 +25,12 @@ const conversation = (page: Page) => page.getByRole("region", { name: "Today wit
 const answer = (page: Page) => page.getByRole("status", { name: "The house's answer" });
 
 /** Type, then tap the Send button (not the keyboard's return key). */
+/** GT-25: what the practice model reads from the two asks, fixed, so these journeys test the conversation and not a reading. */
+async function asks(request: APIRequestContext): Promise<void> {
+  await script(request, "what should I prioritise today?", { tool: "look", input: { view: "one-thing" } });
+  await script(request, "what's happening today?", { tool: "look", input: { view: "day" } });
+}
+
 async function typeAndSend(page: Page, text: string): Promise<void> {
   await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
   await box(page).fill(text);
@@ -40,24 +46,23 @@ async function typeAndSend(page: Page, text: string): Promise<void> {
 }
 
 for (const size of ["ipad", "phone"] as const) {
-  test(`[MOM-2][MOM-8] (HOU-159) type and send with the button, ask what to prioritise and see the answer, ask a follow-up and see both exchanges (${size})`, async ({ browser, request, baseURL }) => {
+  test(`[MOM-2][MOM-8] (HOU-159) type and send with the button, ask what to prioritise and see an answer, ask a follow-up and see both exchanges (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     const page = await open(browser, size, baseURL);
     await typeAndSend(page, "what should I prioritise today?");
     // What you said shows straight away, and the answer lands right where you are looking.
     await expect(conversation(page).getByText("“what should I prioritise today?”")).toBeVisible();
-    await expect(answer(page).getByText("The one thing")).toBeVisible();
-    await expect(answer(page)).toContainText(/babysitter|Jess|Dinner/);
+    await expect(answer(page)).toBeVisible();
     await expect(answer(page)).toBeInViewport({ ratio: 1 });
     await evidence(page, `HOU-159-answer-${size}${engine()}`, { fullPage: false });
 
     await typeAndSend(page, "what's happening today?");
     await expect(conversation(page).getByText("“what's happening today?”")).toBeVisible();
-    await expect(answer(page).getByText("From the house")).toBeVisible();
+    await expect(answer(page)).toBeVisible();
     // Both exchanges, oldest first: the first question is still there above the newest answer.
     const said = conversation(page).getByText(/”$/);
     await expect(said).toHaveText(["You said: “what should I prioritise today?”", "You said: “what's happening today?”"]);
-    await expect(conversation(page)).toContainText(/babysitter|Jess|Dinner/);
     await expect(answer(page)).toBeInViewport({ ratio: 1 });
     await expect(box(page)).toBeInViewport({ ratio: 1 });
     await evidence(page, `HOU-159-follow-up-${size}${engine()}`, { fullPage: false });
@@ -72,9 +77,10 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-8] (HOU-159) the conversation and an ask-or-tell placeholder are on every screen with a composer (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     const page = await open(browser, size, baseURL);
     await typeAndSend(page, "what should I prioritise today?");
-    await expect(answer(page).getByText("The one thing")).toBeVisible();
+    await expect(answer(page)).toBeVisible();
     for (const [path, placeholder] of [
       ["/lists", "Add to a list, or ask the house anything"],
       ["/shop", "Add to the shop, or ask the house anything"],
@@ -90,7 +96,8 @@ for (const size of ["ipad", "phone"] as const) {
     // A question asked on Lists is answered on Lists, above the composer.
     await page.goto("/lists");
     await typeAndSend(page, "what's happening today?");
-    await expect(answer(page).getByText("From the house")).toBeVisible();
+    await expect(conversation(page).getByText("“what's happening today?”")).toBeVisible();
+    await expect(answer(page)).toBeVisible();
     await expect(answer(page)).toBeInViewport({ ratio: 1 });
     await evidence(page, `HOU-159-lists-${size}${engine()}`, { fullPage: false });
     await page.context().close();
@@ -98,10 +105,11 @@ for (const size of ["ipad", "phone"] as const) {
 
   test(`[MOM-8] (HOU-149) the composer holds still while a screen's content arrives, so a tap on it then still lands (${size})`, async ({ browser, request, baseURL }) => {
     await reset(request);
+    await asks(request);
     // No service worker: it would fetch Week's content itself, where the page's routes can't hold it back.
     const page = await open(browser, size, baseURL, undefined, "block");
     await typeAndSend(page, "what should I prioritise today?");
-    await expect(answer(page).getByText("The one thing")).toBeVisible();
+    await expect(answer(page)).toBeVisible();
     // Week's content is held back until the composer has been measured, as on a slow connection.
     let release: (() => void) | undefined;
     const held = new Promise<void>((resolve) => {

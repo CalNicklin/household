@@ -5,6 +5,7 @@ import {
   DeletedThing,
   Limits,
   type Reminder,
+  type ReminderOccurrence,
   ReminderStatus,
   type Routine,
   type RoutineSession,
@@ -23,12 +24,14 @@ import {
   zPlaceSessionsInput,
   zPlaceSessionsOutput,
   zReminder,
+  zReminderAdvanceInput,
   zReminderCancelInput,
   zReminderChangeInput,
   zReminderDoneInput,
   zReminderMoveInput,
   zRemindersToBacklogInput,
   zRemindInput,
+  zRepeatingRemindersInput,
   zRoutine,
   zRoutineDraftInput,
   zRoutineIdsInput,
@@ -37,11 +40,12 @@ import {
   zSessionOnCalendarInput,
   zUpcomingRemindersInput,
 } from "@household/contracts";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
+import { Cron } from "croner";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DomainDb } from "../../db/index.ts";
 import { iso } from "../../db/map.ts";
-import { addLocalDays, startOfLocalDay, weekdayOf } from "../../time.ts";
+import { addLocalDays, atLocal, localDate, localTime, startOfLocalDay, weekdayOf } from "../../time.ts";
 import { actingPerson, type Actor, actorProcedure, forbid, logDeleted, personProcedure, readProcedure, router, systemProcedure } from "../../trpc.ts";
 import * as schema from "./schema.ts";
 
@@ -52,6 +56,7 @@ const toItem = (r: typeof schema.items.$inferSelect): BacklogItem => ({
   text: r.text,
   tags: r.tags,
   confirmedTags: r.confirmedTags,
+  neededBy: r.neededBy === null ? null : iso(r.neededBy),
   status: r.status,
   notNowCount: r.notNowCount,
   createdBy: r.createdBy,
@@ -69,9 +74,31 @@ const toReminder = (r: typeof schema.reminders.$inferSelect): Reminder => ({
   createdVia: r.createdVia,
   status: r.status,
   createdAt: iso(r.createdAt),
+  cron: r.cron,
 });
 
 const MINUTE_MS = 60_000;
+
+/** GT-14: an occurrence, or a stored day and time, in one comparable string ("2026-11-02T07:00"; no time is the day's end). */
+const stamp = (o: { date: string; time: string | null }) => `${o.date}T${o.time ?? "24:00"}`;
+
+/**
+ * GT-14: whether `o` is one of a cron's own times in the house's time zone. The domain runs no rules
+ * (they work out which occurrence comes next); it only checks that a repeating reminder is ever put at
+ * a time its own cron gives, so repeating can never move one anywhere else.
+ */
+function isCronTime(cron: string, o: ReminderOccurrence, timeZone: string): boolean {
+  const [h, m] = o.time.split(":").map(Number);
+  const at = atLocal(o.date, h ?? 0, m ?? 0, timeZone);
+  if (localDate(at, timeZone) !== o.date || localTime(at, timeZone) !== o.time) return false;
+  return new Cron(cron, { timezone: timeZone, paused: true }).nextRun(new Date(at.getTime() - 1))?.getTime() === at.getTime();
+}
+
+/** GT-14: a later one of a repeating reminder's own times than where it is now: the only place repeating may move it. */
+const isLaterCronTime = (r: Pick<Reminder, "date" | "time">, cron: string, o: ReminderOccurrence, timeZone: string) => stamp(o) > stamp(r) && isCronTime(cron, o, timeZone);
+
+/** GT-14: is the reminder still at this occurrence? A tap on one already past changes nothing. */
+const isAt = (r: Pick<Reminder, "date" | "time">, o: ReminderOccurrence | undefined) => o === undefined || stamp(r) === stamp(o);
 
 const toSession = (s: typeof schema.routineSessions.$inferSelect, r: Pick<typeof schema.routines.$inferSelect, "owner" | "title">): RoutineSession => ({
   id: s.id,
@@ -109,6 +136,23 @@ function logReminderChange(change: "retimed" | "cancelled" | "done" | "moved", r
   console.info(JSON.stringify({ event: "reminder-changed-by-person", change, id: r.id, by, askedBy: r.askedBy, from: { date: r.date, time: r.time }, to }));
 }
 
+/** GT-14: a new reminder's cron (null for a one-off). A repeating one starts at one of its own times. */
+function cronOfNew(first: Pick<Reminder, "date" | "time"> & { cron?: string | undefined }, timeZone: string): string | null {
+  const { cron } = first;
+  if (cron === undefined) return null;
+  if (first.time === null || !isCronTime(cron, { date: first.date, time: first.time }, timeZone))
+    forbid(`GT-14: a repeating reminder starts at one of its cron's own times; ${first.date} ${first.time ?? "with no time"} is not one of "${cron}"`);
+  return cron;
+}
+
+/** GT-14: where Done moves a repeating reminder: `next`, one of its own times after the one done; null for a one-off, or one that never comes round again. */
+function nextAfterDone(r: Reminder, next: ReminderOccurrence | null | undefined, timeZone: string): ReminderOccurrence | null {
+  if (r.cron === null) return null;
+  if (next === undefined) forbid("GT-14: Done on a repeating reminder needs its next occurrence (null when there is none)");
+  if (next !== null && !isLaterCronTime(r, r.cron, next, timeZone)) forbid(`GT-14: ${next.date} ${next.time} is not one of this reminder's own times after ${r.date}`);
+  return next;
+}
+
 /** HOU-174: only a person, or a job acting on the message that person sent, may change or cancel a reminder. */
 function askingPerson(actor: Actor, sourceMessage: string, thing = "a reminder"): string {
   const person = actingPerson(actor);
@@ -122,6 +166,15 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
     const row = await db.query.reminders.findFirst({ where: eq(schema.reminders.id, id) });
     if (row === undefined) forbid(`no reminder ${id}`);
     return row;
+  };
+  /**
+   * CAP-10: the reminder a person's tap acts on, and who tapped (HOU-177: only them, from their own
+   * message). `open` is false when it is closed, or (GT-14) the occurrence tapped is already past.
+   */
+  const tappedReminder = async (actor: Actor, input: { id: string; sourceMessage: string; occurrence?: ReminderOccurrence | undefined }) => {
+    const by = askingPerson(actor, input.sourceMessage);
+    const reminder = toReminder(await reminderRow(input.id));
+    return { by, reminder, open: reminder.status === ReminderStatus.open && isAt(reminder, input.occurrence) };
   };
   /** CAP-10: open reminders matching `when`, by day and time. HOU-177: or only the closed ones. */
   const openReminders = async (when: SQL | undefined, closed = false) =>
@@ -245,7 +298,7 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         if (existing !== undefined) return toItem(existing);
         const [row] = await db
           .insert(schema.items)
-          .values({ text: input.text, tags: [...new Set(input.tags)], createdBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now })
+          .values({ text: input.text, tags: [...new Set(input.tags)], neededBy: input.neededBy === undefined ? null : new Date(input.neededBy), createdBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now })
           .returning();
         if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");
@@ -319,9 +372,10 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         const key = index === 0 ? input.sourceMessage : `${input.sourceMessage}#${index}`;
         const existing = await db.query.reminders.findFirst({ where: eq(schema.reminders.sourceMessage, key) });
         if (existing !== undefined) return toReminder(existing);
+        const cron = cronOfNew(input, timeZone);
         const [row] = await db
           .insert(schema.reminders)
-          .values({ text: input.text, for: [...new Set(input.for)], date: input.date, time: input.time, askedBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now })
+          .values({ text: input.text, for: [...new Set(input.for)], date: input.date, time: input.time, askedBy: author, createdVia: input.createdVia, sourceMessage: key, createdAt: ctx.now, cron })
           .returning();
         if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");
@@ -341,14 +395,16 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
 
     /**
      * CAP-10: Done, because a person tapped it. HOU-177: only a person, or a job acting on the message they
-     * sent (PRV-1), never the system or a job handling another message. Logged with who.
+     * sent (PRV-1), never the system or a job handling another message. Logged with who. GT-14: on a
+     * repeating one, Done closes that occurrence only: it moves on to the next, still open. An occurrence
+     * already past (a second tap, a retried job) is left as it is.
      */
     reminderDone: actorProcedure.input(zReminderDoneInput).output(zReminder).mutation(async ({ ctx, input }) => {
-      const by = askingPerson(ctx.actor, input.sourceMessage);
-      const reminder = toReminder(await reminderRow(input.id));
-      if (reminder.status !== ReminderStatus.open) return reminder;
-      const done = await setReminder(ctx, input.id, { status: ReminderStatus.done, doneAt: ctx.now });
-      logReminderChange("done", reminder, by, null);
+      const { by, reminder, open } = await tappedReminder(ctx.actor, input);
+      if (!open) return reminder;
+      const next = nextAfterDone(reminder, input.next, timeZone);
+      const done = await setReminder(ctx, input.id, next === null ? { status: ReminderStatus.done, doneAt: ctx.now } : { date: next.date, time: next.time });
+      logReminderChange("done", reminder, by, next);
       return done;
     }),
 
@@ -357,9 +413,8 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
      * HOU-177: only for a person, as reminderDone. Logged with who.
      */
     moveReminder: actorProcedure.input(zReminderMoveInput).output(zReminder).mutation(async ({ ctx, input }) => {
-      const by = askingPerson(ctx.actor, input.sourceMessage);
-      const reminder = toReminder(await reminderRow(input.id));
-      if (reminder.status !== ReminderStatus.open) return reminder;
+      const { by, reminder, open } = await tappedReminder(ctx.actor, input);
+      if (!open) return reminder;
       const moved = await setReminder(ctx, input.id, { date: input.date });
       logReminderChange("moved", reminder, by, { date: moved.date, time: moved.time });
       return moved;
@@ -373,7 +428,8 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
 
     /**
      * HOU-174: a new day or time for an open reminder, because a person asked (PRV-1). Logged with who
-     * asked. A reminder already done, moved or cancelled is left as it is.
+     * asked. A reminder already done, moved or cancelled is left as it is. GT-14: on a repeating one it
+     * moves only its next occurrence; the ones after keep to its cron.
      */
     changeReminder: actorProcedure.input(zReminderChangeInput).output(zReminder).mutation(async ({ ctx, input }) => {
       const by = askingPerson(ctx.actor, input.sourceMessage);
@@ -384,7 +440,10 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
       return changed;
     }),
 
-    /** HOU-174: cancel an open reminder because a person asked (PRV-1). Logged with who asked. */
+    /**
+     * HOU-174: cancel an open reminder because a person asked (PRV-1). Logged with who asked. GT-14: a
+     * repeating one is cancelled whole: no occurrence of it comes again.
+     */
     cancelReminder: actorProcedure.input(zReminderCancelInput).output(zReminder).mutation(async ({ ctx, input }) => {
       const by = askingPerson(ctx.actor, input.sourceMessage);
       const reminder = toReminder(await reminderRow(input.id));
@@ -393,6 +452,35 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
       logReminderChange("cancelled", reminder, by, null);
       return cancelled;
     }),
+
+    /** GT-14: open repeating reminders on or before `to`: the ones the reminders timer may need to move on. */
+    repeatingReminders: readProcedure
+      .input(zRepeatingRemindersInput)
+      .output(z.array(zReminder))
+      .query(async ({ input }) => openReminders(and(isNotNull(schema.reminders.cron), lte(schema.reminders.date, input.to)))),
+
+    /**
+     * GT-14: the reminders timer moves a repeating reminder on once its occurrence is over (the person
+     * asked for it to repeat: PRV-1). Only from where it is now (`from`), so a retried step never moves it
+     * twice, and only to a later one of its own times. A one-off, or one closed or moved meanwhile, is
+     * left as it is (null).
+     */
+    advanceReminder: systemProcedure
+      .input(zReminderAdvanceInput)
+      .output(zReminder.nullable())
+      .mutation(async ({ ctx, input }) => {
+        const reminder = toReminder(await reminderRow(input.id));
+        if (reminder.status !== ReminderStatus.open || reminder.cron === null || stamp(reminder) !== stamp(input.from)) return null;
+        if (!isLaterCronTime(reminder, reminder.cron, input.to, timeZone)) forbid(`GT-14: ${input.to.date} ${input.to.time} is not one of this reminder's own times after ${reminder.date}`);
+        const [row] = await db
+          .update(schema.reminders)
+          .set({ date: input.to.date, time: input.to.time })
+          .where(and(eq(schema.reminders.id, input.id), eq(schema.reminders.status, ReminderStatus.open), eq(schema.reminders.date, input.from.date), input.from.time === null ? isNull(schema.reminders.time) : eq(schema.reminders.time, input.from.time)))
+          .returning();
+        if (row === undefined) return null;
+        ctx.publish("backlog");
+        return toReminder(row);
+      }),
 
     /**
      * CAP-10: a reminder with no time stays on Today for the rest of its day; one still open after that
@@ -405,7 +493,8 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
         const due = await db
           .select()
           .from(schema.reminders)
-          .where(and(eq(schema.reminders.status, ReminderStatus.open), isNull(schema.reminders.time), lt(schema.reminders.date, input.today)));
+          // GT-14: a repeating one never goes to the Backlog; the reminders timer moves it on.
+          .where(and(eq(schema.reminders.status, ReminderStatus.open), isNull(schema.reminders.time), isNull(schema.reminders.cron), lt(schema.reminders.date, input.today)));
         const moved: BacklogItem[] = [];
         for (const r of due) {
           const item = await db.transaction(async (tx) => {
@@ -424,29 +513,30 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
       }),
 
     /**
-     * RTN-1: the routines one message asked for, as drafts for the person who sent it. As with a capture
-     * (PRV-1), a job may draft them only from that person's own message; a retried job finds them again.
+     * RTN-1: one routine a message asked for, as a draft for the person who sent it, at its position among
+     * that message's (HOU-148: a retried job finds it again). As with a capture (PRV-1), a job may draft
+     * it only from that person's own message.
      */
-    draftRoutines: actorProcedure
+    draftRoutine: actorProcedure
       .input(zRoutineDraftInput)
-      .output(z.array(zRoutine))
+      .output(zRoutine)
       .mutation(async ({ ctx, input }) => {
         const owner = actingPerson(ctx.actor);
         if (owner === null) forbid("PRV-1: a routine must be asked for by a person");
         if (ctx.actor.kind === ActorKind.agent && ctx.actor.message !== input.sourceMessage) forbid("PRV-1: a job can only draft routines from the message it is handling");
-        const existing = await db.select().from(schema.routines).where(eq(schema.routines.sourceMessage, input.sourceMessage)).orderBy(asc(schema.routines.position));
-        if (existing.length > 0) return existing.map(toRoutine);
+        const existing = await db.query.routines.findFirst({ where: and(eq(schema.routines.sourceMessage, input.sourceMessage), eq(schema.routines.position, input.index)) });
+        if (existing !== undefined) return toRoutine(existing);
+        const r = input.routine;
         // A new ask replaces any of this person's routines still waiting from an earlier one: only the
         // latest reading is waiting for a yes, and nothing unanswered is ever saved.
-        const rows = await db.transaction(async (tx) => {
+        const [row] = await db.transaction(async (tx) => {
           await tx
             .update(schema.routines)
             .set({ status: RoutineStatus.discarded })
-            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft)));
+            .where(and(eq(schema.routines.owner, owner), eq(schema.routines.status, RoutineStatus.draft), ne(schema.routines.sourceMessage, input.sourceMessage)));
           return tx
-          .insert(schema.routines)
-          .values(
-            input.routines.map((r, position) => ({
+            .insert(schema.routines)
+            .values({
               owner,
               title: r.title,
               timesPerWeek: r.timesPerWeek,
@@ -455,14 +545,14 @@ export function backlogRouter(db: BacklogDb, timeZone: string) {
               days: [...new Set(r.days)],
               createdVia: input.createdVia,
               sourceMessage: input.sourceMessage,
-              position,
+              position: input.index,
               createdAt: ctx.now,
-            })),
-          )
-          .returning();
+            })
+            .returning();
         });
+        if (row === undefined) throw new Error("insert failed");
         ctx.publish("backlog");
-        return rows.sort((a, b) => a.position - b.position).map(toRoutine);
+        return toRoutine(row);
       }),
 
     /** RTN-3: every saved routine, for placing a week's sessions. */

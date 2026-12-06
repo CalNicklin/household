@@ -1,10 +1,11 @@
-import { ActionKind, type Block, BlockType, Channel, Provenance, ReminderStatus, Section, TimerKind } from "@household/contracts";
+import { ActionKind, ActorKind, type Block, BlockType, Channel, Provenance, ReminderStatus, Section, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
 import { atLocal } from "../time.ts";
 import { screenView } from "../views/screen.ts";
 import { waitForJob } from "./launch.ts";
+import { planDay } from "./plan-day.ts";
 
 let h: TestHousehold;
 const MON = "2026-11-02";
@@ -14,6 +15,11 @@ const replyTo = async (a: { messageId: string }) => (await h.rt.system("t").jobs
 const timer = async (kind: TimerKind, date: string, hour: number, minute = 0) => {
   h.ports.clock.set(atLocal(date, hour, minute, TZ), true);
   await waitForJob((await acceptTimer(h.rt, kind, atLocal(date, hour, minute, TZ))).jobId);
+};
+/** A reminder a person asked for today, set straight through the router, then today re-planned as its job would. */
+const remind = async (person: string, r: { text: string; for: string[]; time: string | null; sourceMessage: string }) => {
+  await h.rt.as({ kind: ActorKind.person, person }).backlog.remind({ ...r, date: MON, createdVia: Channel.app });
+  await planDay(MON, "test", null);
 };
 const reminderBlocks = async (date: string) => (await screenView(h.rt, "priya", date)).blocks.filter((b): b is Extract<Block, { type: "reminder" }> => b.type === BlockType.reminder);
 
@@ -25,9 +31,8 @@ beforeAll(async () => {
 afterAll(async () => h.close());
 
 describe("CAP-10: reminders you ask for", () => {
-  test("[CAP-10] 'remind us to discuss Wise Owls tonight' shows on Today under Later today for both, grey, then under Now with a message to each at 8pm", async () => {
-    const reply = await replyTo(await h.sayAndWait("remind us to discuss Wise Owls tonight"));
-    expect(reply).toBe("I'll remind you and Tom at 20:00 today: Discuss Wise Owls.");
+  test("[CAP-10] a reminder for both of us at 8pm tonight shows on Today under Later today for both, grey, then under Now with a message to each at 8pm", async () => {
+    await remind("priya", { text: "Discuss Wise Owls", for: ["priya", "tom"], time: "20:00", sourceMessage: "wise-owls" });
     const [block] = await reminderBlocks(MON);
     expect(block).toMatchObject({ section: Section.later, provenance: Provenance.person, time: "20:00", title: "Discuss Wise Owls", detail: "For Priya & Tom" });
     expect(block?.actions.map((a) => a.label)).toEqual(["Done", "Not now"]);
@@ -61,7 +66,7 @@ describe("CAP-10: reminders you ask for", () => {
 
   test("[CAP-10] Not now moves a reminder to tomorrow: off today's screen, and on tomorrow's Today", async () => {
     h.ports.clock.set(atLocal(MON, 20, 20, TZ), true);
-    await h.sayAndWait("remind me at 9pm to put the bins out", { person: "tom" });
+    await remind("tom", { text: "Put the bins out", for: ["tom"], time: "21:00", sourceMessage: "bins" });
     const [block] = await reminderBlocks(MON);
     expect(block).toMatchObject({ time: "21:00", detail: "For Tom" });
     if (block === undefined) throw new Error("no reminder");
@@ -72,7 +77,7 @@ describe("CAP-10: reminders you ask for", () => {
 
   test("[CAP-10][CAP-1] with no time it stays on Today for the rest of the day, then moves to the Backlog as the asker's own item", async () => {
     h.ports.clock.set(atLocal(MON, 21, 0, TZ), true);
-    expect(await replyTo(await h.sayAndWait("remind me to ring the dentist"))).toContain("on Today for the rest of the day");
+    await remind("priya", { text: "Ring the dentist", for: ["priya"], time: null, sourceMessage: "dentist" });
     expect((await reminderBlocks(MON)).find((b) => b.title === "Ring the dentist")).toMatchObject({ section: Section.later, time: null });
     await timer(TimerKind.reminders, MON, 23, 45);
     expect((await reminderBlocks(MON)).some((b) => b.title === "Ring the dentist")).toBe(true);
@@ -84,19 +89,12 @@ describe("CAP-10: reminders you ask for", () => {
     expect((await reminderBlocks(TUE)).map((b) => b.title)).toContain("Put the bins out");
   });
 
-  test("[CAP-10] a reminder with no time for a later day says which day it will be on", async () => {
-    h.ports.clock.set(atLocal(TUE, 8, 0, TZ), true);
-    expect(await replyTo(await h.sayAndWait("remind me tomorrow to renew the parking permit"))).toBe("I'll remind you: Renew the parking permit. It'll be on the home screen tomorrow.");
-  });
-
-  test("[CAP-10][PRO-6] reminders are not backlog offers, and a name that is not one of us is asked about, not guessed", async () => {
+  test("[CAP-10][PRO-6] reminders are not backlog offers", async () => {
     // Monday's reminders were never made backlog offers: every offer that day is an existing backlog
     // item, none of them one of the reminders, and Monday's plan offered at most one (PRO-6).
     const items = await h.rt.system("t").backlog.list();
     const mondayOffers = (await h.rt.system("t").plans.offers()).filter((o) => o.date === MON);
     expect(mondayOffers).toHaveLength(1);
     for (const o of mondayOffers) expect(["Discuss Wise Owls", "Put the bins out", "Ring the dentist"]).not.toContain(items.find((i) => i.id === o.itemId)?.text);
-    h.ports.clock.set(atLocal(TUE, 9, 0, TZ), true);
-    expect(await replyTo(await h.sayAndWait("remind Chloe to book swimming"))).toContain("Who should I remind?");
   });
 });

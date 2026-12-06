@@ -49,7 +49,7 @@ export async function isHouseSetUp(env: Env): Promise<boolean> {
 /**
  * PLT-8: set up the real house once, on the server, from a description with no secrets in it. Each
  * adult gets an app login whose password is generated here and returned once; nothing else (rules,
- * backlog, sitters) is written, because those are a person's to write (PRV-1). Returns null when the
+ * backlog, contacts) is written, because those are a person's to write (PRV-1). Returns null when the
  * house is already set up, so running it twice changes nothing.
  */
 export async function setUpHouse(env: Env, house: HouseSetup): Promise<{ username: string; password: string }[] | null> {

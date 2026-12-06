@@ -1,10 +1,12 @@
-import { ActorKind, BlockType, RoutineSessionStatus, TimerKind } from "@household/contracts";
+import { ActorKind, BlockType, ConfirmAnswer, HandlerKind, RoutineSessionStatus, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal } from "../time.ts";
 import { weekView } from "../views/week.ts";
 import { waitForJob } from "./launch.ts";
+import { sessionsToCalendars } from "./session-calendar.ts";
 
 const TZ = "Europe/London";
 const MON = "2026-11-02";
@@ -23,8 +25,15 @@ const timer = async (kind: TimerKind, at: Date) => waitForJob((await acceptTimer
 
 describe("RTN-4: a placed session is put on its owner's own Google calendar, as an event the app made", () => {
   test("[RTN-4] saying yes puts this week's sessions on the owner's own calendar, each marked as made by the app, and nowhere else", async () => {
-    await h.sayAndWait("Schedule bike rides three times a week, about an hour", { person: "tom" });
-    await h.sayAndWait("yes", { person: "tom" });
+    // Tom asks for the routine (as the model reads it into the schedule tool); a later message of his says yes.
+    const asked = await agentTools(h.rt, "tom", { message: "rtn4-ask" });
+    await asked.call("schedule", { kind: HandlerKind.routine, what: "Bike rides", when: {}, count: { times: 3, per: "week" }, minutes: 60 });
+    const yes = await agentTools(h.rt, "tom", { message: "rtn4-yes" });
+    await yes.call("confirm", { refs: [yes.ref((i) => i.kind === HandlerKind.routine)], answer: ConfirmAnswer.save });
+    // The yes leaves its job one thing to do once the reply has gone: put the sessions on their owners' calendars.
+    expect(yes.scope.effects).toContainEqual({ type: "sessionsToCalendar" });
+    expect(h.ports.calendar.madeByHouse(TOMS)).toEqual([]);
+    await sessionsToCalendars(h.rt);
     const placed = await sessions(MON);
     expect(placed).toHaveLength(3);
     const made = h.ports.calendar.madeByHouse(TOMS);

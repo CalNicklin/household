@@ -1,6 +1,6 @@
 import { Limits } from "@household/contracts";
 import type { Page } from "@playwright/test";
-import { evidence, expect, login, reset, say, test, underServiceWorker } from "./fixtures.ts";
+import { evidence, expect, login, reset, test, underServiceWorker } from "./fixtures.ts";
 
 test.beforeEach(async ({ request }) => reset(request));
 
@@ -71,23 +71,6 @@ test("[CAP-6] shopping and simple lists live in the app: tick, add, rename, dele
   // limit: undoWindowMs
   await page.clock.fastForward(Limits.undoWindowMs.value);
   await expect(list(phone, "Camping")).toHaveCount(0, live);
-  await phoneCtx.close();
-});
-
-test("[CAP-6][PRV-1] anything said adds to a list, and it shows on the other screen straight away", async ({ page, browser }) => {
-  await login(page);
-  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const phone = await phoneCtx.newPage();
-  await login(phone, "tom");
-  await phone.goto("/lists");
-  await expect(list(phone, "Christmas presents").getByRole("button", { name: "Lego for Noah", exact: true })).toBeVisible();
-  await say(page, "add wrapping paper to the christmas presents list");
-  // limit: captureBudgetMs
-  await expect(list(phone, "Christmas presents").getByRole("button", { name: "wrapping paper", exact: true })).toBeVisible({ timeout: Limits.captureBudgetMs.value });
-  await say(page, "add batteries to the shopping list");
-  // limit: captureBudgetMs
-  await expect(list(phone, "Shopping").getByRole("button", { name: "batteries", exact: true })).toBeVisible({ timeout: Limits.captureBudgetMs.value });
-  await evidence(phone, "CAP-6-said-on-the-ipad-seen-on-the-phone");
   await phoneCtx.close();
 });
 

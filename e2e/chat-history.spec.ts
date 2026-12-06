@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { evidence, expect, login, reset, test } from "./fixtures.ts";
+import { evidence, expect, login, reset, script, test } from "./fixtures.ts";
 
 /** MOM-10: the app's chat shows all of today's messages, scrolling, like a normal chatbot. */
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -11,6 +11,8 @@ const SAID = ["what should I prioritise today?", "what's happening today?", "wha
 
 test("[MOM-10] every message said today stays in the chat, oldest first, not only the last few", async ({ page, request }) => {
   await reset(request);
+  // GT-25: each ask is read as a look, fixed, so this journey tests the chat and not a reading.
+  for (const [i, text] of SAID.entries()) await script(request, text, i === 0 ? { tool: "look", input: { view: "one-thing" } } : { tool: "look", input: { view: "day" } });
   await login(page, "tom");
   for (const text of SAID) {
     await box(page).fill(text);

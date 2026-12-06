@@ -95,7 +95,7 @@ function bothOutEvenings(facts: HouseFacts): CalendarEvent[] {
 
 function sitterFor(facts: HouseFacts, date: LocalDate): string | null {
   const weekday = weekdayOf(date);
-  return (facts.sitters.find((s) => s.knownFreeDays.includes(weekday)) ?? facts.sitters[0])?.name ?? null;
+  return (facts.sitters.find((s) => s.metadata.freeDays.includes(weekday)) ?? facts.sitters[0])?.name ?? null;
 }
 
 export function babysitterFor(facts: HouseFacts, date: LocalDate): RuleOutput {

@@ -1,4 +1,4 @@
-import { evidence, expect, login, reset, test } from "./fixtures.ts";
+import { evidence, expect, login, reset, script, test } from "./fixtures.ts";
 
 /**
  * RTN-3: a routine saved in the chat gets this week's sessions at once, in its owner's free time; the
@@ -14,6 +14,9 @@ test("[RTN-3] say yes to a routine and its sessions this week are placed in your
     await box.fill(text);
     await page.getByRole("button", { name: "Send" }).click();
   };
+  // GT-25: what the model reads is fixed: the routine as typed fields, then yes to it (In view 5, the routine waiting).
+  await script(request, "Schedule bike rides three times a week, about an hour", { tool: "schedule", input: { kind: "routine", what: "Bike rides", count: { times: 3, per: "week" }, minutes: 60, attrs: { conditions: [] }, when: {} } });
+  await script(request, "yes", { tool: "confirm", input: { refs: [5], answer: "save" } });
   await say("Schedule bike rides three times a week, about an hour");
   await expect(page.getByText("Here's what I understood: Bike rides, 3 times a week, 1 hour. Shall I save it, or is there anything to change?")).toBeVisible();
   await say("yes");

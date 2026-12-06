@@ -10,7 +10,6 @@ import { conversationView } from "../views/conversation.ts";
 import { screenView } from "../views/screen.ts";
 import { weekView } from "../views/week.ts";
 import { gatherFacts, pickReason } from "./gather.ts";
-import { gapReason } from "../agent/pencil-gap.ts";
 import { deadlineOf } from "../rules/deadline.ts";
 import { allowedGaps, partOfDay } from "../rules/fit.ts";
 import { parsePencil, pencilledLine } from "./pencil.ts";
@@ -72,14 +71,12 @@ describe("HOU-173: a backlog pick on a later day", () => {
     expect(responses.map((r) => [r.action, r.date])).toEqual([[ActionKind.accept, WED]]);
     const slot = parsePencil(responses[0]?.value ?? null);
     if (slot === null) throw new Error("no pencil slot recorded");
-    // The practice model takes the first allowed gap from now, with no reason of its own, so the rules say why.
+    // The model chooses only from the gaps the rules allow; the answer says that slot, then why it suits.
     const item = await h.rt.system("t").backlog.get({ id: pick.ref.slice("backlog:".length) });
     if (item === null) throw new Error("no item");
-    const now = h.ports.clock.now();
-    const [first] = allowedGaps(await gatherFacts(h.rt, MON, 7), item, now, MON, 7, deadlineOf(item, TZ));
-    if (first === undefined) throw new Error("no allowed gap");
-    expect(slot).toEqual({ date: first.date, dayPart: partOfDay(first.startHour) });
-    expect(reply).toBe(`${pencilledLine(slot, MON)}: ${pick.title}. ${gapReason(first, deadlineOf(item, TZ), MON)}`);
+    const allowed = allowedGaps(await gatherFacts(h.rt, MON, 7), item, h.ports.clock.now(), MON, 7, deadlineOf(item, TZ));
+    expect(allowed.map((g) => ({ date: g.date, dayPart: partOfDay(g.startHour) }))).toContainEqual(slot);
+    expect(reply.startsWith(`${pencilledLine(slot, MON)}: ${pick.title}. `)).toBe(true);
     // The answer is shown in today's conversation, as the confirmation.
     expect((await conversationView(h.rt, "priya")).map((e) => e.reply?.text)).toContain(reply);
     expect((await weekDay(WED)).some((b) => b.id === pick.id)).toBe(false);

@@ -124,11 +124,17 @@ describe("Code rules that a tool enforces", () => {
     for (const d of Object.values(Domain)) expect(fallow.boundaries.rules.find((r) => r.from === `domain-${d}`)?.allow).toEqual(["contracts", "infra"]);
   });
 
-  test("[FB-3] every line in Morning glance, Capture, In the moment, Proactive nudges and Automations has a Playwright journey", () => {
+  test("[FB-3] every line in Morning glance, Capture, In the moment, Proactive nudges and Automations has a Playwright journey or, for its part that starts from someone's words, an eval case", () => {
     const journeys = files(path.join(ROOT, "e2e"), /\.spec\.ts$/).map((f) => readFileSync(f, "utf8")).join("\n");
-    const userFacing = [...loadVerifications().keys()].filter((id) => /^(HOME|CAP|MOM|PRO|AUT)-/.test(id));
+    const zEvals = z.object({ cases: z.array(z.object({ id: z.string(), lines: z.array(z.string()).default([]) })) });
+    const evals = files(path.join(ROOT, "practice/evals"), /\.json$/).flatMap((f) => zEvals.parse(JSON.parse(readFileSync(f, "utf8"))).cases);
+    const known = loadVerifications();
+    // A line an eval case names must be a real one, so a typo never passes for a proof.
+    for (const c of evals) for (const id of c.lines) expect(known.has(id), `${c.id} names ${id}, which isn't a verification line`).toBe(true);
+    const evalled = new Set(evals.flatMap((c) => c.lines));
+    const userFacing = [...known.keys()].filter((id) => /^(HOME|CAP|MOM|PRO|AUT)-/.test(id));
     expect(userFacing.length).toBe(48);
-    for (const id of userFacing) expect(journeys, `${id} has no journey`).toContain(`[${id}]`);
+    for (const id of userFacing) expect(journeys.includes(`[${id}]`) || evalled.has(id), `${id} has no journey and no eval case`).toBe(true);
   });
 
   test("[CODE-12][PLT-9] no provider SDK is imported anywhere except the one model file; the provider is a setting", () => {

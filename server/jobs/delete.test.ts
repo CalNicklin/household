@@ -1,12 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ActorKind, Channel, DeletedThing, ShoppingStatus, TimerKind } from "@household/contracts";
+import { ActorKind, Channel, DeletedThing, HandlerKind, ShoppingStatus, TimerKind } from "@household/contracts";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
-import { jobScope } from "../agent/scope.ts";
-import { houseTools } from "../agent/tools.ts";
+import { Capability } from "../agent/handler.ts";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal } from "../time.ts";
 import { runView } from "../views/runs.ts";
 import { screenView } from "../views/screen.ts";
@@ -72,11 +72,17 @@ describe("A person can delete, the house cannot", () => {
     expect(await system().shopping.get({ id: request.id })).toBeNull();
   });
 
-  test("[PRV-1] the agent's tools have no way to delete anything", () => {
-    const tools = houseTools(jobScope(h.rt, "j-tools", "m-tools", "priya", Channel.app));
-    expect(Object.keys(tools).filter((id) => /delete|remove|forget|clear|drop/i.test(id))).toEqual([]);
-    const source = readFileSync(path.join(import.meta.dirname, "..", "agent", "tools.ts"), "utf8");
-    for (const call of ["backlog.remove", "removeItem", "removeList", "shopping.remove", "deleteRule", "deletePerson", ".delete("]) expect(source, call).not.toContain(call);
+  test("[PRV-1] the agent's tools have no way to delete anything: remove only cancels a reminder, which is kept", async () => {
+    const { tools, registry } = await agentTools(h.rt, "priya");
+    expect(Object.keys(tools).filter((id) => /delete|forget|clear|drop/i.test(id))).toEqual([]);
+    // GT-6: `remove` is the one tool that takes something away, and only a reminder takes it: cancelled, never deleted.
+    expect(registry.kinds(Capability.remove)).toEqual([HandlerKind.reminder]);
+    const agent = path.join(import.meta.dirname, "..", "agent");
+    const sources = [path.join(agent, "tools.ts"), ...readdirSync(path.join(agent, "handlers")).map((f) => path.join(agent, "handlers", f))];
+    for (const file of sources) {
+      const source = readFileSync(file, "utf8");
+      for (const call of ["backlog.remove", "removeItem", "removeList", "shopping.remove", "deleteRule", "deletePerson", ".delete("]) expect(source, `${file}: ${call}`).not.toContain(call);
+    }
   });
 
   test("[PRV-1] any adult can delete what the other wrote, and the log says who did, never the words", async () => {

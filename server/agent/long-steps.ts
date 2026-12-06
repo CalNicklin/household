@@ -3,10 +3,10 @@ import type { HelperResult } from "../ports.ts";
 import { shoppingQuestion } from "../rules/shopping.ts";
 import { localDate } from "../time.ts";
 import type { Runtime } from "../runtime.ts";
-import { type Effects, emptyEffects } from "./scope.ts";
+import { type Effect, Effects } from "./effects.ts";
 
 /** What a long step leaves behind: ordinary effects for the shared path, and what to report to its job. */
-type LongStepResult = { effects: Effects; report: LongStepReport };
+type LongStepResult = { effects: Effect[]; report: LongStepReport };
 
 const STATUS = { added: ShoppingStatus.added, "needs-choice": ShoppingStatus.needsChoice, failed: ShoppingStatus.failed, "not-connected": ShoppingStatus.saved } as const satisfies Record<HelperResult["kind"], ShoppingStatus>;
 
@@ -44,11 +44,9 @@ async function shop(rt: Runtime, step: Extract<LongStep, { tool: typeof LongTool
     chosen: result.kind === "added" ? result.product : null,
     options: result.kind === "needs-choice" ? result.options : [],
   });
-  const effects = emptyEffects();
   const question = result.kind === "needs-choice" ? shoppingQuestion(request, result.options, person) : null;
-  if (question !== null) effects.notify.push(question);
   // The home screen shows what was added, or the question (AUT-1).
-  effects.replan.push(localDate(now, rt.timeZone));
+  const effects = [...(question === null ? [] : [Effects.notify(question)]), Effects.replan(localDate(now, rt.timeZone))];
   return { effects, report: { tool: LongTool.shop, key: longStepKey(step), outcome: result.kind, runId } };
 }
 

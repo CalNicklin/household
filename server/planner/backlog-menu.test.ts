@@ -1,11 +1,10 @@
-import { ActionKind, ActorKind, type BacklogItem, BacklogStatus, BlockType, Channel, TimerKind } from "@household/contracts";
+import { ActionKind, ActorKind, type BacklogItem, BacklogStatus, BacklogTag, BlockType, Channel, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { waitForJob } from "../jobs/launch.ts";
 import { planDay } from "../jobs/plan-day.ts";
 import { deadlineOf } from "../rules/deadline.ts";
 import { partStartHour } from "../rules/fit.ts";
-import { guessTags } from "../rules/tags.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
 import { atLocal } from "../time.ts";
 import { backlogScreen } from "../views/backlog.ts";
@@ -40,7 +39,7 @@ beforeAll(async () => {
   todaysOffer = offer.itemId;
   // Cal's item, as Cal added it: Tuesday 3 November, 16:32.
   h.ports.clock.set(atLocal(TUE, 16, 32, TZ), true);
-  fridge = await h.rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text: FRIDGE, tags: guessTags(FRIDGE), createdVia: Channel.app, sourceMessage: "hou-179-fridge" });
+  fridge = await h.rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text: FRIDGE, tags: [BacklogTag.short], neededBy: FRIDAY.toISOString(), createdVia: Channel.app, sourceMessage: "hou-179-fridge" });
 });
 afterAll(async () => h.close());
 
@@ -52,7 +51,6 @@ describe("HOU-179: Pencil it in from the Backlog", () => {
     await h.wait(tapped);
     const said = await reply(tapped.messageId);
     expect(said).toMatch(new RegExp(`^Pencilled in for (this evening|tomorrow (morning|afternoon|evening)|Thursday (morning|afternoon|evening)): ${FRIDGE}\\. .+\\.$`));
-    expect(said).toContain("before Friday");
     const [response] = await sys().plans.responsesForRef({ ref });
     const slot = parsePencil(response?.value ?? null);
     if (slot === null) throw new Error("no pencil slot recorded");

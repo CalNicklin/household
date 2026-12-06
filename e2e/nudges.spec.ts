@@ -1,4 +1,4 @@
-import { evidence, expect, login, phone, reset, telegram, test, timer } from "./fixtures.ts";
+import { evidence, expect, login, phone, reset, say, script, telegram, test, timer } from "./fixtures.ts";
 
 test.beforeEach(async ({ request }) => reset(request));
 
@@ -26,9 +26,31 @@ test("[PRO-1][PRO-8] both out with no sitter: a warning from a week before, and 
 test("[PRO-2] replying 'Jess's doing Tuesday' makes the warning disappear everywhere", async ({ page, request }) => {
   await login(page);
   await expect(page.getByText(/no babysitter yet/)).toBeVisible();
+  // GT-25: the reply is read as Jess (In view 3) booked for Tuesday, fixed, so this journey tests the warning.
+  await script(request, "Jess's doing Tuesday", { tool: "schedule", input: { kind: "booking", who: [3], when: { on: "tue" } } });
   await telegram(request, { update_id: 9001, message: { chat: { id: 1002 }, from: { id: 1002 }, text: "Jess's doing Tuesday" } });
   await expect(page.getByText(/no babysitter yet/)).toHaveCount(0);
   await evidence(page, "PRO-2-sitter-booked");
+});
+
+test("[PRO-2] a sitter told about, then booked: the warning goes from tomorrow's own saved plan too, as Week shows it", async ({ page, request }) => {
+  await login(page);
+  // It is Monday 2 November; Tuesday's plan is already saved, and it warns about tonight.
+  await page.goto("/week");
+  const tuesday = page.getByRole("region", { name: "Tuesday 3 November" });
+  await expect(tuesday.getByText(/both out tonight at 19:30 — no babysitter yet/)).toBeVisible();
+  await page.goto("/");
+  // GT-25: what the model reads is fixed: Hannah added as a sitter, then booked for Tuesday (Hannah is In view 5, after Jess and Marta).
+  await script(request, "Hannah's a babysitter, she's free Tuesdays and Thursdays", { tool: "add", input: { kind: "contact", items: [{ text: "Hannah", attrs: { role: "sitter", freeDays: ["tue", "thu"] } }] } });
+  await script(request, "Hannah's doing Tuesday", { tool: "schedule", input: { kind: "booking", who: [5], when: { on: "tue" } } });
+  await say(page, "Hannah's a babysitter, she's free Tuesdays and Thursdays");
+  await expect(page.getByText(/I've added Hannah/)).toBeVisible();
+  await say(page, "Hannah's doing Tuesday");
+  await expect(page.getByText(/Hannah is down for Tuesday 3 November/)).toBeVisible();
+  await page.goto("/week");
+  await expect(tuesday).toBeVisible();
+  await expect(page.getByText(/no babysitter yet|no sitter is booked/)).toHaveCount(0);
+  await evidence(page, "PRO-2-week-after-booking");
 });
 
 test("[PRO-3] the right bins appear under Later today the evening before, and whoever is home gets a 7pm message", async ({ page, request }) => {

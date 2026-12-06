@@ -1,6 +1,7 @@
 import { Limits, type LocalDate, type Reminder, ReminderStatus } from "@household/contracts";
 import { CLOSED_WORD, reminderDayWords, type ReminderWhen } from "../rules/remind.ts";
 import { addLocalDays, localDate, localTime, longDate } from "../time.ts";
+import { type Effect, Effects } from "./effects.ts";
 import type { JobScope } from "./scope.ts";
 
 /**
@@ -62,42 +63,35 @@ export async function remindersInView(backlog: ReminderReader, today: LocalDate,
   return seen === null ? listed : [...listed.slice(0, Limits.remindersListed.value - 1), seen];
 }
 
-/** "07:30 Wednesday 4 November: Check BoyBoy's lunchtime nap; …": the open ones, for asking which. */
-export const openListWords = (listed: readonly Reminder[], today: LocalDate) =>
-  listed
-    .filter((r) => !isClosed(r))
-    .map((r) => reminderLine(r, today))
-    .join("; ");
-
-/** Today and tomorrow's screens, and any other day already planned, that showed or will show it. */
-export async function replanFor(scope: JobScope, dates: readonly LocalDate[]): Promise<void> {
+/** Today and tomorrow's screens, and any other day already planned, that showed or will show it: the re-plans. */
+export async function replanFor(scope: Pick<JobScope, "rt" | "api">, dates: readonly LocalDate[]): Promise<Effect[]> {
   const today = localDate(scope.rt.ports.clock.now(), scope.rt.timeZone);
   const shownOn = new Set(dates.flatMap((d) => [d, addLocalDays(d, -1)]).filter((d) => d >= today));
+  const out: Effect[] = [];
   for (const d of [...shownOn].sort()) {
     const planned = d <= addLocalDays(today, 1) || (await scope.api.plans.latest({ date: d })) !== null;
-    if (planned && !scope.effects.replan.includes(d)) scope.effects.replan.push(d);
+    if (planned) out.push(Effects.replan(d));
   }
+  return out;
 }
 
 /** A new day and time for a reminder the person asked to change. */
-export async function changeReminder(scope: JobScope, reminder: Reminder, when: ReminderWhen): Promise<{ changed: boolean; say: string }> {
+export async function changeReminder(scope: JobScope, reminder: Reminder, when: ReminderWhen): Promise<{ changed: boolean; say: string; effects: Effect[] }> {
   const now = scope.rt.ports.clock.now();
   const today = localDate(now, scope.rt.timeZone);
-  if (when.date < today) return { changed: false, say: `${longDate(when.date)} has already gone. Say a later day.` };
-  if (when.date === today && when.time !== null && when.time <= localTime(now, scope.rt.timeZone)) return { changed: false, say: `${when.time} has already gone today. Say a later time.` };
-  if (when.date === reminder.date && when.time === reminder.time) return { changed: false, say: `It's already ${when.time === null ? "" : `at ${when.time} `}${dayWords(when.date, today)}: ${reminder.text}.` };
+  if (when.date < today) return { changed: false, say: `${longDate(when.date)} has already gone. Say a later day.`, effects: [] };
+  if (when.date === today && when.time !== null && when.time <= localTime(now, scope.rt.timeZone)) return { changed: false, say: `${when.time} has already gone today. Say a later time.`, effects: [] };
+  if (when.date === reminder.date && when.time === reminder.time) return { changed: false, say: `It's already ${when.time === null ? "" : `at ${when.time} `}${dayWords(when.date, today)}: ${reminder.text}.`, effects: [] };
   const changed = await scope.api.backlog.changeReminder({ id: reminder.id, date: when.date, time: when.time, sourceMessage: scope.messageId });
   // Done, moved to the Backlog or cancelled in the meantime: the router left it as it was.
-  if (changed.status !== ReminderStatus.open) return { changed: false, say: closedSay(changed.status) };
-  await replanFor(scope, [reminder.date, changed.date]);
-  return { changed: true, say: `Moved: ${changed.text}, now ${changed.time === null ? "" : `at ${changed.time} `}${dayWords(changed.date, today)}.` };
+  if (changed.status !== ReminderStatus.open) return { changed: false, say: closedSay(changed.status), effects: [] };
+  return { changed: true, say: `Moved: ${changed.text}, now ${changed.time === null ? "" : `at ${changed.time} `}${dayWords(changed.date, today)}.`, effects: await replanFor(scope, [reminder.date, changed.date]) };
 }
 
 /** Cancel a reminder the person asked to cancel. */
-export async function cancelReminder(scope: JobScope, reminder: Reminder): Promise<{ cancelled: boolean; say: string }> {
+export async function cancelReminder(scope: JobScope, reminder: Reminder): Promise<{ cancelled: boolean; say: string; effects: Effect[] }> {
   const today = localDate(scope.rt.ports.clock.now(), scope.rt.timeZone);
   const cancelled = await scope.api.backlog.cancelReminder({ id: reminder.id, sourceMessage: scope.messageId });
-  if (cancelled.status !== ReminderStatus.cancelled) return { cancelled: false, say: closedSay(cancelled.status) };
-  await replanFor(scope, [reminder.date]);
-  return { cancelled: true, say: `Cancelled the ${reminder.time === null ? "" : `${reminder.time} `}reminder ${dayWords(reminder.date, today)}: ${reminder.text}.` };
+  if (cancelled.status !== ReminderStatus.cancelled) return { cancelled: false, say: closedSay(cancelled.status), effects: [] };
+  return { cancelled: true, say: `Cancelled the ${reminder.time === null ? "" : `${reminder.time} `}reminder ${dayWords(reminder.date, today)}: ${reminder.text}.`, effects: await replanFor(scope, [reminder.date]) };
 }

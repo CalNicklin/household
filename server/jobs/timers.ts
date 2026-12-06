@@ -8,6 +8,8 @@ import { placeWeek } from "../planner/sessions.ts";
 import { adultsOf } from "../rules/day.ts";
 import { allRules, recipientsHomeAt } from "../rules/nudges.ts";
 import { isDue } from "../rules/remind.ts";
+import { caughtUp, tapValue } from "../rules/repeat.ts";
+import type { Api } from "../runtime.ts";
 import { addLocalDays, localDate, longDate, startOfLocalDay } from "../time.ts";
 import { updateScores, wellbeingNudges } from "../wellbeing/run.ts";
 import { jobRuntime } from "./context.ts";
@@ -38,6 +40,23 @@ async function dispatchDue(jobId: string, date: LocalDate): Promise<void> {
 }
 
 /**
+ * GT-14: repeating reminders whose occurrence is over (its day has ended, or a later one of its times
+ * has come) move on to the one now due, or else the next to come. Each move is only from where the
+ * reminder is now (the router checks), so a step run again neither doubles a move nor skips an
+ * occurrence: the one now due is still messaged, once, under its own key. True when one moved onto today.
+ */
+async function advanceRepeating(backlog: Api["backlog"], date: LocalDate, now: Date, timeZone: string): Promise<boolean> {
+  let today = false;
+  for (const r of await backlog.repeatingReminders({ to: date })) {
+    const to = caughtUp(r, now, timeZone);
+    if (to === null) continue;
+    const moved = await backlog.advanceReminder({ id: r.id, from: { date: r.date, time: r.time }, to });
+    if (moved?.date === date) today = true;
+  }
+  return today;
+}
+
+/**
  * CAP-10: a message at its time to each person a due reminder is for (CH-7: their routing, quiet hours
  * and daily limit decide whether it goes now or waits for the screen), with Done and Later. Each goes
  * once for its day and time (PRO-9). True when today's plan still shows a due one under Later today.
@@ -48,20 +67,22 @@ async function dispatchReminders(jobId: string, date: LocalDate): Promise<boolea
     async () => {
       const api = rt.system("reminders");
       const now = rt.ports.clock.now();
+      const movedToToday = await advanceRepeating(api.backlog, date, now, rt.timeZone);
       const due = (await api.backlog.reminders({ from: date, to: date })).filter((r) => isDue(r, now, rt.timeZone));
-      if (due.length === 0) return false;
+      if (due.length === 0) return movedToToday;
       const people = await api.household.people();
       for (const r of due) {
         const ref = `reminder:${r.id}`;
         const asker = people.find((p) => p.id === r.askedBy)?.name ?? "one of you";
+        // GT-14: a repeating one's buttons name the occurrence, so a tap on one already past changes nothing.
         const actions = [
-          { kind: ActionKind.done, label: "Done", ref },
-          { kind: ActionKind.snooze, label: "Later", ref },
+          { kind: ActionKind.done, label: "Done", ref, ...tapValue(r) },
+          { kind: ActionKind.snooze, label: "Later", ref, ...tapValue(r) },
         ];
         for (const person of r.for) await notify(rt, { person, message: `Reminder${person === r.askedBy ? "" : ` from ${asker}`}: ${r.text}`, urgency: Urgency.urgent, actions, key: `${ref}:${r.date}T${r.time ?? ""}`, countsTowardsBudget: true }, jobId);
       }
       const latest = await api.plans.latest({ date });
-      return due.some((r) => latest?.blocks.some((b) => b.id === `reminder:${r.id}` && b.section !== Section.now) ?? false);
+      return movedToToday || due.some((r) => latest?.blocks.some((b) => b.id === `reminder:${r.id}` && b.section !== Section.now) ?? false);
     },
     { name: `reminders:${date}` },
   );

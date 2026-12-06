@@ -1,4 +1,4 @@
-import { Channel, ExchangeState, JobStatus, ModelProvider } from "@household/contracts";
+import { Channel, ExchangeState, JobStatus, ModelProvider, ViewKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type TestHousehold, testHousehold } from "../testing/household.ts";
 import { atLocal, localDate } from "../time.ts";
@@ -13,21 +13,37 @@ afterAll(async () => h.close());
 
 const at = (date: string, hour: number) => h.ports.clock.set(atLocal(date, hour, 0, h.rt.timeZone).toISOString(), true);
 
+type ToolCall = { tool: string; kind?: string; input: unknown; output: unknown };
+/** Something said in the app and answered, as its job stored it: the message, the job's tool calls, and the house's reply. */
+async function answered(text: string, reply: string, options: { person?: string; toolCalls?: ToolCall[] } = {}): Promise<string> {
+  const api = h.rt.system("t");
+  const person = options.person ?? "priya";
+  const { messageId } = await api.jobs.acceptMessage({ household: h.env.HOUSEHOLD_ID, person, channel: Channel.app, text, attachments: [], dedupeKey: `test:${person}:${text}:${h.ports.clock.now().toISOString()}`, receivedAt: h.ports.clock.now().toISOString() });
+  const id = `job-${messageId}`;
+  await api.jobs.startJob({ id, messageId, provider: ModelProvider.practice, model: "practice" });
+  await api.jobs.finishJob({ id, intent: "chat", status: JobStatus.succeeded, inputTokens: 0, outputTokens: 0, costMicros: 0, durationMs: 0, toolCalls: options.toolCalls ?? [], error: null });
+  await api.jobs.addReply({ person, channel: Channel.app, text: reply, inReplyTo: messageId });
+  return messageId;
+}
+const PICK = { ref: "washing:today", title: "Hang the washing out", why: "Dry until 2pm and you're both in all day" };
+/** A look at the one thing, as the job keeps it: its data is the one thing it named. */
+const lookedAtOneThing: ToolCall = { tool: "look", kind: ViewKind.oneThing, input: { view: ViewKind.oneThing }, output: { done: [], data: PICK, say: `${PICK.title}. ${PICK.why}` } };
+
 describe("today's conversation with the house (HOU-159)", () => {
-  test("[MOM-2][MOM-8] (HOU-159) a question and its follow-up are both shown, oldest first, each with what you said and what the house said", async () => {
+  test("[MOM-2][MOM-8][GT-19] (HOU-159) a question and its follow-up are both shown, oldest first, each with what you said and what the house said", async () => {
     const today = localDate(h.ports.clock.now(), h.rt.timeZone);
-    at(today, 9);
-    await h.sayAndWait("what should I prioritise today?");
     at(today, 10);
-    await h.sayAndWait("we're out of oat milk");
+    await answered("we're out of oat milk", "Added oat milk to the shop.");
+    at(today, 9);
+    await answered("what should I prioritise today?", `${PICK.title}. ${PICK.why}`, { toolCalls: [lookedAtOneThing] });
     const view = await conversationView(h.rt, "priya");
     expect(view.map((e) => e.said)).toEqual(["what should I prioritise today?", "we're out of oat milk"]);
-    for (const e of view) {
-      expect(e.state).toBe(ExchangeState.answered);
-      expect(e.reply?.text).not.toBe("");
-    }
-    // The `what_now` answer keeps the one thing it named; the follow-up is plain words.
-    expect(view[0]?.reply?.pick?.title).not.toBeUndefined();
+    expect(view.map((e) => [e.state, e.reply?.text])).toEqual([
+      [ExchangeState.answered, `${PICK.title}. ${PICK.why}`],
+      [ExchangeState.answered, "Added oat milk to the shop."],
+    ]);
+    // The answer from a look at the one thing keeps the one thing it named; the follow-up is plain words.
+    expect(view[0]?.reply?.pick).toEqual({ title: PICK.title, why: PICK.why });
     expect(view[1]?.reply?.pick).toBeNull();
   });
 
@@ -38,7 +54,7 @@ describe("today's conversation with the house (HOU-159)", () => {
   });
 
   test("[CH-3] (HOU-159) the conversation is person-scoped: Tom's messages and replies are not in Priya's", async () => {
-    await h.sayAndWait("ring the plumber", { person: "tom" });
+    await answered("ring the plumber", "Added to the backlog: Ring the plumber.", { person: "tom" });
     const priya = await conversationView(h.rt, "priya");
     expect(priya.map((e) => e.said)).not.toContain("ring the plumber");
     expect((await conversationView(h.rt, "tom")).map((e) => e.said)).toEqual(["ring the plumber"]);
@@ -85,7 +101,7 @@ describe("today's conversation with the house (HOU-159)", () => {
     const tomorrow = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + 1)).toISOString().slice(0, 10);
     at(tomorrow, 7);
     expect(await conversationView(h.rt, "priya")).toEqual([]);
-    await h.sayAndWait("what should I prioritise today?");
+    await answered("what should I prioritise today?", `${PICK.title}. ${PICK.why}`, { toolCalls: [lookedAtOneThing] });
     expect((await conversationView(h.rt, "priya")).map((e) => e.said)).toEqual(["what should I prioritise today?"]);
   });
 

@@ -1,11 +1,22 @@
 import {
   ActorKind,
   Channel,
+  type Contact,
+  type ContactMetadata,
+  ContactRole,
   type Mode,
   ModeKind,
   type ModelKeyStatus,
   PersonRole,
   type PersonSettings,
+  zBooking,
+  zBookingInput,
+  zContact,
+  zContactAddInput,
+  zContactAddressInput,
+  zContactChangeInput,
+  zContactMetadataFor,
+  zContactsInput,
   zDateRangeInput,
   zHouseholdSettings,
   zHouseholdSettingsPatch,
@@ -27,9 +38,6 @@ import {
   zSetModeRequest,
   zSetTelegramIdInput,
   zSetTelegramIdResult,
-  zSitter,
-  zSitterBooking,
-  zSitterBookingInput,
   zStoreModelKeyInput,
   zWellbeingIdea,
   zWellbeingIdeaInput,
@@ -39,7 +47,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { DomainDb } from "../../db/index.ts";
 import { iso } from "../../db/map.ts";
-import { actingPerson, actorProcedure, forbid, personProcedure, readProcedure, router, systemProcedure } from "../../trpc.ts";
+import { actingPerson, type Actor, actorProcedure, forbid, personProcedure, readProcedure, router, systemProcedure } from "../../trpc.ts";
 import * as schema from "./schema.ts";
 
 export type HouseholdDb = DomainDb<typeof schema>;
@@ -70,7 +78,36 @@ const toSettings = (r: typeof schema.personSettings.$inferSelect): PersonSetting
 
 const toModelKeyStatus = (r: typeof schema.modelKeys.$inferSelect): ModelKeyStatus => ({ last4: r.last4, changedAt: iso(r.changedAt), changedBy: r.changedBy ?? "" });
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** GT-20: a stored contact, its metadata checked against its role. */
+function toContact(r: typeof schema.contacts.$inferSelect): Contact {
+  return zContact.parse({ id: r.id, name: r.name, role: r.role, metadata: r.metadata });
+}
+
+/** GT-22: a role's metadata: what was given, or that role's empty metadata, checked against the role. */
+function contactMetadata(role: ContactRole, given: unknown): ContactMetadata {
+  if (given === undefined) return role === ContactRole.sitter ? { freeDays: [] } : {};
+  const parsed = zContactMetadataFor[role].safeParse(given);
+  if (!parsed.success) forbid(role === ContactRole.sitter ? "a sitter's metadata is their free days: { freeDays: ['tue', 'fri'] }" : "a contact who isn't a sitter has no metadata: send {}");
+  return parsed.data;
+}
+
+/** GT-22, PRV-1: a contact is written by a person, or by a job acting for one from the message it is handling. */
+function checkContactWriter(actor: Actor, sourceMessage: string | undefined): void {
+  if (actingPerson(actor) === null) forbid("PRV-1: only a person can add or change a contact");
+  if (actor.kind === ActorKind.agent && actor.message !== sourceMessage) forbid("PRV-1: a job can only add or change a contact from the message it is handling");
+}
+
 export function householdRouter(db: HouseholdDb) {
+  /** GT-22: a contact's name is never an adult's or another contact's, so a name never means two people. */
+  const nameIsFree = async (name: string, self: string | null) => {
+    const adults = await db.select({ name: schema.people.name }).from(schema.people).where(eq(schema.people.role, PersonRole.adult));
+    if (adults.some((a) => sameName(a.name, name))) forbid(`${name.trim()} is one of the adults here, so a contact can't have that name`);
+    const others = await db.select({ id: schema.contacts.id, name: schema.contacts.name }).from(schema.contacts);
+    if (others.some((c) => c.id !== self && sameName(c.name, name))) forbid(`there is already a contact called ${name.trim()}`);
+  };
+
   return router({
     settings: readProcedure.output(zHouseholdSettings).query(async () => {
       const row = await db.query.settings.findFirst();
@@ -111,10 +148,14 @@ export function householdRouter(db: HouseholdDb) {
         return { person: input.person, telegram: input.telegram, replaced: old.map((r) => r.address).filter((a) => a !== input.telegram) };
       }),
     ),
-    /** PRV-8: everyone the app may ever message: the household's adults and the named sitters. */
+    /** PRV-8: everyone the app may ever message: the household's adults and the named sitters (sitter-role contacts only). */
     allowedRecipients: readProcedure.output(z.array(z.object({ channel: z.string(), address: z.string() }))).query(async () => [
       ...(await db.select({ channel: schema.identities.channel, address: schema.identities.address }).from(schema.identities)),
-      ...(await db.select({ channel: schema.sitterIdentities.channel, address: schema.sitterIdentities.address }).from(schema.sitterIdentities)),
+      ...(await db
+        .select({ channel: schema.contactIdentities.channel, address: schema.contactIdentities.address })
+        .from(schema.contactIdentities)
+        .innerJoin(schema.contacts, eq(schema.contacts.id, schema.contactIdentities.contactId))
+        .where(eq(schema.contacts.role, ContactRole.sitter))),
     ]),
     login: readProcedure.input(zLoginInput).output(z.string().nullable()).query(async ({ input }) => {
       const row = await db.query.logins.findFirst({ where: eq(schema.logins.username, input.username) });
@@ -209,26 +250,70 @@ export function householdRouter(db: HouseholdDb) {
       return row;
     }),
 
-    sitters: readProcedure.output(z.array(zSitter)).query(async () => db.select().from(schema.sitters)),
-    sitterAddress: readProcedure.input(z.object({ name: z.string(), channel: z.string() })).output(z.string().nullable()).query(async ({ input }) => {
-      const rows = await db.query.sitters.findMany({ with: { identities: true } });
-      const sitter = rows.find((r) => r.name.toLowerCase() === input.name.toLowerCase());
-      return sitter?.identities.find((i) => i.channel === input.channel)?.address ?? null;
-    }),
-    sitterBookings: readProcedure.output(z.array(zSitterBooking)).query(async () =>
-      (await db.query.sitterBookings.findMany({ with: { sitter: true } })).map((b) => ({ id: b.id, sitter: b.sitter.name, date: b.date, recordedBy: b.recordedBy })),
-    ),
-    /** PRO-2: "Hannah's doing Thursday" — recording a booking a person told us about. */
-    recordSitterBooking: actorProcedure.input(zSitterBookingInput).output(zSitterBooking).mutation(async ({ ctx, input }) => {
+    /** GT-21: the people outside the house we know by name, all of them or one role's. Never their identities. */
+    contacts: readProcedure
+      .input(zContactsInput)
+      .output(z.array(zContact))
+      .query(async ({ input }) => (await db.select().from(schema.contacts).where(input?.role === undefined ? undefined : eq(schema.contacts.role, input.role))).map(toContact)),
+    /** PRV-8: a sitter's address on a channel, by name; null for anyone else. Only a sitter-role contact is ever messaged. */
+    contactAddress: readProcedure
+      .input(zContactAddressInput)
+      .output(z.string().nullable())
+      .query(async ({ input }) => {
+        const rows = await db.query.contacts.findMany({ where: eq(schema.contacts.role, ContactRole.sitter), with: { identities: true } });
+        const contact = rows.find((r) => sameName(r.name, input.name));
+        return contact?.identities.find((i) => i.channel === input.channel)?.address ?? null;
+      }),
+    /** PRO-2: who is booked for which day, all bookings or those of one role's contacts. */
+    bookings: readProcedure
+      .input(zContactsInput)
+      .output(z.array(zBooking))
+      .query(async ({ input }) =>
+        (await db.query.bookings.findMany({ with: { contact: true } }))
+          .filter((b) => input?.role === undefined || b.contact.role === input.role)
+          .map((b) => ({ id: b.id, contactId: b.contactId, contact: b.contact.name, date: b.date, recordedBy: b.recordedBy })),
+      ),
+    /** PRO-2: "Hannah's doing Thursday" — recording a booking a person told us about. Only a named sitter is booked. */
+    recordBooking: actorProcedure.input(zBookingInput).output(zBooking).mutation(async ({ ctx, input }) => {
       const by = actingPerson(ctx.actor);
       if (by === null) forbid("a booking is recorded for a person");
-      const sitter = (await db.select().from(schema.sitters)).find((s) => s.name.toLowerCase() === input.sitter.toLowerCase());
-      if (sitter === undefined) forbid(`${input.sitter} is not a named sitter`);
-      const existing = await db.query.sitterBookings.findFirst({ where: and(eq(schema.sitterBookings.sitterId, sitter.id), eq(schema.sitterBookings.date, input.date)) });
-      const row = existing ?? (await db.insert(schema.sitterBookings).values({ sitterId: sitter.id, date: input.date, recordedBy: by, createdAt: ctx.now }).returning())[0];
+      const contact = (await db.select().from(schema.contacts).where(eq(schema.contacts.role, ContactRole.sitter))).find((c) => sameName(c.name, input.contact));
+      if (contact === undefined) forbid(`${input.contact} is not a named sitter`);
+      const existing = await db.query.bookings.findFirst({ where: and(eq(schema.bookings.contactId, contact.id), eq(schema.bookings.date, input.date)) });
+      const row = existing ?? (await db.insert(schema.bookings).values({ contactId: contact.id, date: input.date, recordedBy: by, createdAt: ctx.now }).returning())[0];
       if (row === undefined) throw new Error("insert failed");
       ctx.publish("plan");
-      return { id: row.id, sitter: sitter.name, date: row.date, recordedBy: row.recordedBy };
+      return { id: row.id, contactId: contact.id, contact: contact.name, date: row.date, recordedBy: row.recordedBy };
+    }),
+    /**
+     * GT-22: a person adds someone they told us about ("Hannah's a babysitter, she's free Tuesdays"); a
+     * job only from the message it is handling (PRV-1). Never an identity (PRV-8): those come only from
+     * the seed or Settings. A name like an adult's is refused, so a name never means two people.
+     */
+    addContact: actorProcedure.input(zContactAddInput).output(zContact).mutation(async ({ ctx, input }) => {
+      checkContactWriter(ctx.actor, input.sourceMessage);
+      await nameIsFree(input.name, null);
+      const [row] = await db.insert(schema.contacts).values({ name: input.name, role: input.role, metadata: input.metadata }).returning();
+      if (row === undefined) throw new Error("insert failed");
+      ctx.publish("plan");
+      return toContact(row);
+    }),
+    /** GT-22: a change to a contact's name, role or metadata, as for adding one. Never their identities. */
+    changeContact: actorProcedure.input(zContactChangeInput).output(zContact).mutation(async ({ ctx, input }) => {
+      checkContactWriter(ctx.actor, input.sourceMessage);
+      const current = await db.query.contacts.findFirst({ where: eq(schema.contacts.id, input.id) });
+      if (current === undefined) forbid(`no contact ${input.id}`);
+      if (input.name !== undefined) await nameIsFree(input.name, current.id);
+      const role = input.role ?? current.role;
+      const metadata = contactMetadata(role, input.metadata ?? (role === current.role ? current.metadata : undefined));
+      const [row] = await db
+        .update(schema.contacts)
+        .set({ name: input.name ?? current.name, role, metadata })
+        .where(eq(schema.contacts.id, current.id))
+        .returning();
+      if (row === undefined) forbid(`no contact ${input.id}`);
+      ctx.publish("plan");
+      return toContact(row);
     }),
 
     wellbeingIdeas: readProcedure.output(z.array(zWellbeingIdea)).query(async () => db.select().from(schema.wellbeingIdeas)),
@@ -268,8 +353,6 @@ export function householdRouter(db: HouseholdDb) {
         return toModelKeyStatus(saved);
       }),
 
-    tagHints: readProcedure.output(z.array(z.object({ word: z.string(), tag: z.string() }))).query(async () => db.select({ word: schema.tagHints.word, tag: schema.tagHints.tag }).from(schema.tagHints)),
-
     exportPerson: systemProcedure.input(zPersonInput).query(async ({ input }) => ({
       person: await db.query.people.findFirst({ where: eq(schema.people.id, input.person) }),
       identities: await db.select().from(schema.identities).where(eq(schema.identities.personId, input.person)),
@@ -277,6 +360,8 @@ export function householdRouter(db: HouseholdDb) {
       modes: (await db.select().from(schema.modes).where(eq(schema.modes.setBy, input.person))).map(toMode),
       rules: await db.select().from(schema.rules).where(eq(schema.rules.createdBy, input.person)),
       wellbeingIdeas: await db.select().from(schema.wellbeingIdeas).where(eq(schema.wellbeingIdeas.createdBy, input.person)),
+      // GT-21: the bookings they recorded, with whom; deletePerson forgets them.
+      bookings: (await db.query.bookings.findMany({ where: eq(schema.bookings.recordedBy, input.person), with: { contact: true } })).map((b) => ({ contact: b.contact.name, date: b.date, createdAt: iso(b.createdAt) })),
       // PLT-12: that they changed the house's AI key, and when; never the key itself.
       modelKeyChanges: (await db.select().from(schema.modelKeys).where(eq(schema.modelKeys.changedBy, input.person))).map(toModelKeyStatus),
     })),
@@ -285,7 +370,7 @@ export function householdRouter(db: HouseholdDb) {
       if (ctx.actor.kind !== ActorKind.system) forbid("system only");
       await db.delete(schema.modes).where(eq(schema.modes.setBy, input.person));
       await db.delete(schema.wellbeingIdeas).where(eq(schema.wellbeingIdeas.createdBy, input.person));
-      await db.delete(schema.sitterBookings).where(eq(schema.sitterBookings.recordedBy, input.person));
+      await db.delete(schema.bookings).where(eq(schema.bookings.recordedBy, input.person));
       const ruleIds = (await db.select({ id: schema.rules.id }).from(schema.rules).where(eq(schema.rules.createdBy, input.person))).map((r) => r.id);
       if (ruleIds.length > 0) await db.delete(schema.rules).where(inArray(schema.rules.id, ruleIds));
       await db.update(schema.nurseryEvents).set({ coveredBy: null }).where(eq(schema.nurseryEvents.coveredBy, input.person));

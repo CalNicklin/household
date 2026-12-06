@@ -4,6 +4,7 @@ import { z } from "zod";
 import { PRACTICE_START } from "../../practice/data.ts";
 import { InMemoryEpisodicMemory, PracticeCalendar, PracticeClock, PracticeMessenger, PracticeWeather } from "../../practice/fakes.ts";
 import { truncateAndSeed } from "../../practice/seed.ts";
+import { forgetScripts, scriptPractice, zScriptedCalls } from "../practice-script.ts";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { NoShoppingHelper } from "../integrations/shopping-helper.ts";
 import type { HttpEnv } from "../adapters/registry.ts";
@@ -34,6 +35,12 @@ export function practiceRoutes(rt: Runtime) {
       const accepted = await acceptTimer(rt, body.timer, body.at === undefined ? rt.ports.clock.now() : new Date(body.at));
       return c.json(accepted);
     });
+    /** GT-25: the exact tool calls the practice model makes for a message with these words. */
+    app.post("/api/practice/script", async (c) => {
+      const body = z.object({ text: z.string().min(1), calls: zScriptedCalls }).parse(await c.req.json());
+      scriptPractice(body.text, body.calls);
+      return c.json({ scripted: body.calls.length });
+    });
     /**
      * FB-5 / FB-6: a fresh practice household in place, for previews and e2e. With `empty`, a
      * brand-new house instead (HOU-149): the people and logins only, and no plan until someone looks.
@@ -53,6 +60,7 @@ export function practiceRoutes(rt: Runtime) {
       if (ports.weather instanceof PracticeWeather) ports.weather.down = body.weatherDown;
       if (ports.memory instanceof InMemoryEpisodicMemory) ports.memory.banks.clear();
       forgetKeyTries(rt);
+      forgetScripts();
       ports.shopping = helper;
       await truncateAndSeed(rt.dbs, new Date(body.at), { empty: body.empty });
       if (body.empty) {

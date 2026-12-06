@@ -26,6 +26,7 @@ import { addLocalDays, atLocal, clock, localDate, longDate, shortWeekday, startO
 import { contextLine, eventsOn, type HouseFacts, modeOn, nameOf } from "../rules/day.ts";
 import type { RuleItem } from "../rules/nudges.ts";
 import { reminderPeople, reminderSection } from "../rules/remind.ts";
+import { cronWords, repeatWords, tapValue } from "../rules/repeat.ts";
 import { firstDayBlocks, type HouseFill } from "./first-day.ts";
 import { pencilValue } from "./pencil.ts";
 
@@ -162,15 +163,17 @@ function reminderBlocks(input: ComposeInput): Block[] {
         section,
         placement: Placement.main,
         // HOU-173: a later day's plan says which day, not "today".
-        reason: r.time === null ? `${asked}, with no time: it stays here ${date === localDate(now, facts.timeZone) ? "today" : `on ${shortWeekday(date)}`}` : `${asked} at ${r.time}`,
+        reason: r.time === null ? `${asked}, with no time: it stays here ${date === localDate(now, facts.timeZone) ? "today" : `on ${shortWeekday(date)}`}` : `${asked} at ${r.time}${repeatWords(r)}`,
         provenance: Provenance.person,
         time: r.time,
         title: r.text,
-        detail: `For ${reminderPeople(r, facts.people)}`,
+        // GT-14: a repeating one says how often, on its card.
+        detail: `For ${reminderPeople(r, facts.people)}${r.cron === null ? "" : ` · ${cronWords(r.cron)}`}`,
         ref,
+        // GT-14: a repeating one's buttons name this occurrence, so a tap on one already past changes nothing.
         actions: [
-          { kind: ActionKind.done, label: "Done", ref },
-          { kind: ActionKind.snooze, label: "Not now", ref },
+          { kind: ActionKind.done, label: "Done", ref, ...tapValue(r) },
+          { kind: ActionKind.snooze, label: "Not now", ref, ...tapValue(r) },
         ],
       },
     ];

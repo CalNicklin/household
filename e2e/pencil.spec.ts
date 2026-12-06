@@ -1,19 +1,18 @@
-import { evidence, expect, login, reset, say, test } from "./fixtures.ts";
+import { TimerKind } from "@household/contracts";
+import { evidence, expect, login, reset, test, timer } from "./fixtures.ts";
 
 test.beforeEach(async ({ request }) => reset(request));
 
-test("[PRO-6][HOME-5] Pencil it in on a later day's Week card closes the card, confirms, and shows it pencilled in on that day and the Backlog (HOU-173)", async ({ page }) => {
+test("[PRO-6][HOME-5] Pencil it in on a later day's Week card closes the card, confirms, and shows it pencilled in on that day and the Backlog (HOU-173)", async ({ page, request }) => {
+  // Tomorrow is planned ahead, so it has its own backlog pick (as Cal's Wednesday did); then it is Monday morning again.
+  await timer(request, TimerKind.morningPlan, "2026-11-03T05:30:00.000Z");
+  await request.post("/api/practice/clock", { data: { at: "2026-11-02T07:00:00.000Z" } });
   await login(page);
-  // A reminder for tomorrow re-plans tomorrow, which gets its own backlog pick (as Cal's Wednesday did).
-  await say(page, "remind me to call the dentist tomorrow");
-  await expect(page.getByRole("status")).toContainText("Call the dentist");
   await page.goto("/week");
   const tuesday = page.getByRole("region", { name: "Tuesday 3 November" });
   const pencil = tuesday.getByRole("button", { name: "Pencil it in" });
   await expect(pencil).toBeVisible();
   const card = tuesday.locator(".ds-card").filter({ has: page.getByRole("button", { name: "Pencil it in" }) }).last();
-  // Said from today (Monday), not from Tuesday's plan.
-  await expect(card).not.toContainText("This morning");
   const title = (await card.locator(".ds-card__title").first().textContent())?.trim() ?? "";
   expect(title).not.toBe("");
   await tuesday.scrollIntoViewIfNeeded();

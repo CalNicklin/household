@@ -11,7 +11,8 @@ Read `README.md` once. `VERIFICATIONS.md` is the only spec.
 - Types and enumerated values go in `contracts/` first; schemas, routers and the UI take them from there.
 - Rules (bins, babysitter, nursery, washing) are plain code with tests. The agent only fits backlog into gaps and words things.
 - The agent reads language; code keeps the rules. A tool takes what the model read from someone's words as typed fields (enums, numbers, lists from `contracts/`), never their raw phrase for code to parse. Code then checks each field, fills in what wasn't said and says so, enforces permissions (PRV-1), and does all placing and choosing of gaps (PRO-8). Tool descriptions carry the detail and realistic examples; a tool's result says what happened and, on a bad input, what to do instead.
-- A change to what the agent reads or how its tools work is tried on real messages with a real model (`pnpm eval`) before it merges, not only on the practice model.
+- Tools are generic: exactly seven (`add`, `schedule`, `change`, `remove`, `act`, `look`, `confirm`). A new feature is a handler registered in `server/agent/handlers/` (its kind, `attrs` schema, descriptions, examples, In view lines), never a new tool. A time is `when` (`on`, `at`, `part`, `inMinutes`, `window`, `until`, `days`), resolved in `server/rules/when.ts`; something that repeats is `when.cron`, a five-field cron at a fixed time.
+- What the agent does with people's words is proven only by evals: real messages, a real model, `pnpm eval`, run by hand in dev before opening the PR (not in CI: it costs API money). Tests never stub a model's answers to check its behaviour; they test plain code (rules, routers, policy, handlers given typed input, taps, timers, views).
 - `pnpm check` enforces the rest of the code rules (boundaries, relations, limits, lint); read its failure line, it names the verification.
 - Run everything locally with `pnpm dev`; reseed the practice household with `pnpm seed`.
 

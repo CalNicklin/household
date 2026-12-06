@@ -1,20 +1,21 @@
-import { type AnswerPick, type ConversationView, ExchangeState, JobStatus, zAnswerPick } from "@household/contracts";
+import { type AnswerPick, type ConversationView, ExchangeState, JobStatus, ViewKind, zAnswerPick } from "@household/contracts";
 import { shownInChat } from "../rules/history.ts";
 import type { Runtime } from "../runtime.ts";
 import { localDate, startOfLocalDay } from "../time.ts";
 
-/** The `what_now` tool's output, when it named one thing (server/agent/tools.ts). */
-function pickOf(toolCalls: readonly { tool: string; output: unknown }[]): AnswerPick | null {
-  const call = toolCalls.findLast((c) => c.tool === "what_now");
-  if (call === undefined) return null;
-  const parsed = zAnswerPick.safeParse(call.output);
+/** GT-19: the one-thing view's pick, when a look at it named one thing (its `data`). */
+function pickOf(toolCalls: readonly { tool: string; kind?: string | undefined; output: unknown }[]): AnswerPick | null {
+  const call = toolCalls.findLast((c) => c.kind === ViewKind.oneThing);
+  const output: unknown = call?.output;
+  if (typeof output !== "object" || output === null || !("data" in output)) return null;
+  const parsed = zAnswerPick.safeParse(output.data);
   return parsed.success ? { title: parsed.data.title, why: parsed.data.why } : null;
 }
 
 /**
  * HOU-159: today's conversation between this person and the house, oldest first: each thing they
  * said in the app (taps are not things said) and the house's reply. Only today's, in the house's
- * time zone, so yesterday's is gone. HOU-149: an answer from `what_now` also carries the one thing
+ * time zone, so yesterday's is gone. HOU-149: an answer from a look at the one thing also carries the one thing
  * it named, so the screen shows the thing and its reason rather than prose. HOU-173: an accept tap
  * is an exception, so its answer ("Pencilled in for Wednesday morning") shows as the confirmation; so
  * is a reminder's Change time (HOU-174), and its Delete (HOU-177: "Cancelled …", or why it wasn't).

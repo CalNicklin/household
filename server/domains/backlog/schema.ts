@@ -3,12 +3,13 @@ import { relations } from "drizzle-orm";
 import { boolean, date, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { at, createdAt, id, values } from "../../db/columns.ts";
 
-/** CAP-2: no due date, no priority. Only tags. */
+/** CAP-2: no due date, no priority. Only tags, and (HOU-178) the moment its own words say it is needed by. */
 export const items = pgTable("items", {
   id: id(),
   text: text("text").notNull(),
   tags: text("tags", { enum: values(BacklogTag) }).array().notNull().default([]),
   confirmedTags: boolean("confirmed_tags").notNull().default(false),
+  neededBy: at("needed_by"),
   status: text("status", { enum: values(BacklogStatus) }).notNull().default(BacklogStatus.active),
   notNowCount: integer("not_now_count").notNull().default(0),
   createdBy: text("created_by").notNull(),
@@ -28,7 +29,8 @@ export const notNows = pgTable("not_nows", {
 
 /**
  * CAP-10: a reminder one of us asked for. With no time, one left open at the end of its day becomes a
- * backlog item (`itemId`) with the same text and author.
+ * backlog item (`itemId`) with the same text and author. GT-14: one with a `cron` repeats; its `date`
+ * and `time` are its next occurrence, and it stays open until it is cancelled.
  */
 export const reminders = pgTable("reminders", {
   id: id(),
@@ -43,6 +45,8 @@ export const reminders = pgTable("reminders", {
   itemId: text("item_id").references(() => items.id, { onDelete: "set null" }),
   createdAt: createdAt(),
   doneAt: at("done_at"),
+  /** GT-14: a standard five-field cron in the house's time zone; null for a one-off. */
+  cron: text("cron"),
 });
 
 export const remindersRelations = relations(reminders, ({ one }) => ({

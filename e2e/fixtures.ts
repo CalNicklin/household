@@ -66,6 +66,15 @@ export async function waitForJob(request: APIRequestContext, jobId: string): Pro
     .toMatch(/succeeded|failed/);
 }
 
+/**
+ * GT-25: fix what the practice model reads from a message with exactly these words, so a journey that
+ * sends words only to set something up needs no reading of words: the calls are the typed ones a model
+ * would make (`add`, `schedule`, `change`, `remove`, `act`, `look`, `confirm`).
+ */
+export async function script(request: APIRequestContext, text: string, ...calls: { tool: string; input: Record<string, unknown> }[]): Promise<void> {
+  expect((await request.post("/api/practice/script", { data: { text, calls } })).ok()).toBe(true);
+}
+
 export async function phone(request: APIRequestContext, address: string): Promise<{ text: string; buttons: { label: string; data: string }[] }[]> {
   return json(z.array(z.object({ text: z.string(), buttons: z.array(z.object({ label: z.string(), data: z.string() })) })), await request.get(`/api/practice/phone?address=${address}`));
 }

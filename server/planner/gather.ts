@@ -1,4 +1,4 @@
-import { ActionKind, type BacklogItem, BacklogStatus, BacklogTag, BlockType, type HourlyForecast, Limits, type LocalDate, NotificationStatus, type NotifyAction } from "@household/contracts";
+import { ActionKind, type BacklogItem, BacklogStatus, BacklogTag, BlockType, ContactRole, type HourlyForecast, Limits, type LocalDate, NotificationStatus, type NotifyAction, type Sitter } from "@household/contracts";
 import { deadlineOf, tooLate } from "../rules/deadline.ts";
 import { pencilledItems, pencilWindow } from "./pencil.ts";
 import { findSlot, partOfDay } from "../rules/fit.ts";
@@ -24,8 +24,8 @@ export async function gatherFacts(rt: Runtime, from: LocalDate, days: number): P
     rules: await api.household.rules(),
     nurseryTerms: await api.household.nurseryTerms(),
     nurseryEvents: await api.household.nurseryEvents(),
-    sitters: await api.household.sitters(),
-    sitterBookings: await api.household.sitterBookings(),
+    sitters: (await api.household.contacts({ role: ContactRole.sitter })).filter((c): c is Sitter => c.role === ContactRole.sitter),
+    sitterBookings: await api.household.bookings({ role: ContactRole.sitter }),
     arrivals: await api.parcels.between({ from: start, to: end }),
     modes: await api.household.modesBetween({ from: start, to: end }),
     forecast,

@@ -96,7 +96,7 @@ describe("telegram adapter", () => {
     await post(voice);
     const a = await jobForKey(h.rt, `telegram:update:${typed.update_id}`);
     const b = await jobForKey(h.rt, `telegram:update:${voice.update_id}`);
-    expect(a.job.toolCalls.map((c) => [c.tool, c.input])).toEqual([["shop", { items: ["bananas"] }]]);
+    expect(a.job.toolCalls.map((c) => [c.tool, c.input])).toEqual([["add", { kind: "shop", items: [{ text: "bananas" }] }]]);
     expect(b.job.toolCalls.map((c) => [c.tool, c.input])).toEqual(a.job.toolCalls.map((c) => [c.tool, c.input]));
     const stored = await storedShape(h.rt, b.messageId);
     expect(stored.attachments[0]).toMatchObject({ kind: "audio", key: `audio/${voice.update_id}.ogg`, transcript: "we're out of bananas" });
