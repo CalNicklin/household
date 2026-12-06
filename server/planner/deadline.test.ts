@@ -80,11 +80,11 @@ describe("HOU-178: a backlog item's own deadline (Cal's garage fridge)", () => {
     expect(await h.rt.system("t").backlog.get({ id: fridge.id })).toEqual(fridge);
   });
 
-  test("[CAP-2][PRV-1] a slot after the deadline sent straight to respond (an old card, or the chat's respond tool) is refused with the reason; nothing is recorded", async () => {
+  test("[CAP-2][PRV-1] a slot after the deadline sent straight to respond (an old card, or the chat's act tool) is refused with the reason; nothing is recorded", async () => {
     h.ports.clock.set(atLocal("2026-11-03", 9, 10, TZ), true);
     const late = await h.rt.as({ kind: ActorKind.person, person: "cal" }).backlog.create({ text: "Return the hired ladder by Thursday", tags: guessTags("Return the hired ladder"), createdVia: Channel.app, sourceMessage: "hou-178-ladder" });
     const ref = `backlog:${late.id}`;
-    const say = await respond(jobScope(h.rt, "job-hou-178", "msg-hou-178", "cal", Channel.app), ref, ActionKind.accept, "2026-11-08 morning");
+    const { say } = await respond(jobScope(h.rt, "job-hou-178", "msg-hou-178", "cal", Channel.app), ref, ActionKind.accept, "2026-11-08 morning");
     expect(say).toMatch(/^That's too late: it's needed by Thursday, so I haven't pencilled it in\. (.+ is free before then|There's no free slot for it before then)\.$/);
     expect(await h.rt.system("t").plans.responsesForRef({ ref })).toEqual([]);
   });

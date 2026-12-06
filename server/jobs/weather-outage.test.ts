@@ -90,7 +90,7 @@ describe("HOU-170: a weather outage never stops planning", () => {
     expect(plan?.blocks.some((b) => b.id === `washing:${MON}`)).toBe(true);
   });
 
-  test("[CAP-9] a record_arrival job whose re-plan fails still records the arrival, succeeds, and the re-plan is retried", async () => {
+  test("[CAP-9] a delivery job whose re-plan fails still records the arrival, succeeds, and the re-plan is retried", async () => {
     const shopping = h.rt.ports.shopping;
     // Something in the re-plan breaks (here, composing the shop blocks), after the tool succeeded.
     h.rt.ports.shopping = Object.create(shopping, {
@@ -113,7 +113,7 @@ describe("HOU-170: a weather outage never stops planning", () => {
       const { job } = await jobForKey(h.rt, `email:${email.messageId}`);
       expect(job.status).toBe("succeeded");
       expect(job.error).toBeNull();
-      expect(job.toolCalls).toContainEqual(expect.objectContaining({ tool: "record_arrival", output: expect.objectContaining({ recorded: true, shop: "Screwfix", expectedDate: "2026-11-03" }) }));
+      expect(job.toolCalls).toContainEqual(expect.objectContaining({ tool: "schedule", kind: "delivery", output: expect.objectContaining({ data: { shop: "Screwfix", expectedDate: "2026-11-03" } }) }));
       expect(job.toolCalls).toContainEqual({ tool: "replan", input: { date: "2026-11-03" }, output: { failed: "planner broke", retrying: true } });
       expect(await poll(async () => (await h.rt.system("test").parcels.all()).find((a) => a.shop === "Screwfix" && a.expectedDate === "2026-11-03"))).toBeTruthy();
       // The retry is a durable workflow, waiting out its delay before it tries again.

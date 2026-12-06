@@ -39,7 +39,7 @@ describe("prompt caching on the real provider (no network: the Anthropic API is 
       return new Response(JSON.stringify({ id: `msg_${bodies.length}`, type: "message", role: "assistant", model: "claude-opus-5-5", stop_sequence: null, ...reply }), { headers: { "content-type": "application/json" } });
     });
 
-    const result = await new HouseAgent(jobScope(h.rt, "job-cache", "msg-cache", "priya", "app")).respond({ text: "what's today like", personName: "Priya", channel: "app", about: null, memory: [], when: "Mon 07:00" });
+    const result = await new HouseAgent(jobScope(h.rt, "job-cache", "msg-cache", "priya", "app")).respond({ text: "what's today like", personName: "Priya", channel: "app", inView: null, memory: [], when: "Mon 07:00" });
 
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {

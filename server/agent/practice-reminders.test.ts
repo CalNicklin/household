@@ -33,12 +33,16 @@ describe("QA-9: the practice model reads a reminder's time into the typed fields
   });
 });
 
-describe("HOU-174: the practice model picks reminders by their number in 'Reminders coming up'", () => {
-  const line =
-    "1. tomorrow (2026-11-03): Ring the dentist; 2. Wednesday 4 November (2026-11-04) at 07:30: Check BoyBoy's lunchtime nap; 3. Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's lunchtime nap; 4. today (2026-11-02) at 20:00: Lock the shed (cancelled) (About)";
-  const listed = listedReminders(line);
+describe("HOU-174 / GT-4: the practice model picks reminders by their number In view", () => {
+  const listed = listedReminders([
+    { n: 1, line: "tomorrow (2026-11-03): Ring the dentist", about: false },
+    { n: 2, line: "Wednesday 4 November (2026-11-04) at 07:30: Check BoyBoy's lunchtime nap", about: false },
+    { n: 3, line: "Wednesday 4 November (2026-11-04) at 09:00: Check BoyBoy's lunchtime nap [repeats every Wednesday at 09:00]", about: false },
+    { n: 4, line: "today (2026-11-02) at 20:00: Lock the shed (cancelled)", about: true },
+  ]);
 
-  test("[CAP-10] the line reads back whole: day, date, time, words, closed and About", () => {
+  test("[CAP-10][GT-14] each line reads back whole: day, date, time, words, closed and About; how often it repeats is not what it is about", () => {
+    expect(listed[2]?.text).toBe("Check BoyBoy's lunchtime nap");
     expect(listed).toHaveLength(4);
     expect(listed[0]).toEqual({ n: 1, dayWords: "tomorrow", date: TUE, time: null, text: "Ring the dentist", closed: false, about: false });
     expect(listed[3]).toEqual({ n: 4, dayWords: "today", date: MON, time: "20:00", text: "Lock the shed", closed: true, about: true });

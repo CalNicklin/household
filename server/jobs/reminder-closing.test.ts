@@ -1,9 +1,9 @@
-import { ActionKind, ActorKind, type Block, BlockType, Channel, ReminderStatus, TimerKind } from "@household/contracts";
+import { ActionKind, ActorKind, type Block, BlockType, ReminderStatus, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { jobScope } from "../agent/scope.ts";
-import { houseTools, TAP_A_REMINDER } from "../agent/tools.ts";
+import { TAP_A_REMINDER } from "../agent/policy.ts";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal } from "../time.ts";
 import { conversationView } from "../views/conversation.ts";
 import { openReminderBlocks, screenView } from "../views/screen.ts";
@@ -105,15 +105,15 @@ describe("HOU-177 (PRV-1): only a person's tap marks a reminder done or puts it 
     }
   });
 
-  test("[PRV-1] the agent's respond tool never marks a reminder done or puts it off; only the person's own tap does", async () => {
+  test("[PRV-1] the agent's act tool never marks a reminder done or puts it off; only the person's own tap does", async () => {
     expect(await said(`remind me on Wednesday at 9 to ${NINE}`)).toMatch(/^I'll remind you at 09:00/);
     const r = (await boyBoy()).find((x) => x.time === "09:00");
     if (r === undefined) throw new Error("no 09:00 reminder");
-    const tools = houseTools(jobScope(h.rt, "j", "app-message", "tom", Channel.app));
-    const refused = { say: TAP_A_REMINDER };
-    for (const action of [ActionKind.done, ActionKind.snooze, ActionKind.notToday]) expect(await tools.respond.execute?.({ ref: `reminder:${r.id}`, action }, {})).toEqual(refused);
-    // Nor "move this to tomorrow" with the reminder as the About ref.
-    expect(await tools.move_to_tomorrow.execute?.({ ref: `reminder:${r.id}` }, {})).toEqual(refused);
+    // GT-16: act on a reminder is refused by the policy, "move this to tomorrow" (snooze) with it as the About included.
+    const { call, ref } = await agentTools(h.rt, "tom", { message: "app-message", about: `reminder:${r.id}` });
+    const n = ref((i) => i.id === `reminder:${r.id}`);
+    const refused = { done: [], error: TAP_A_REMINDER, say: TAP_A_REMINDER };
+    for (const action of [ActionKind.done, ActionKind.snooze, ActionKind.notToday]) expect(await call("act", { ref: n, action })).toEqual(refused);
     // The router: never the system, never a job handling a different message.
     const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "some-other-message" });
     await expect(job.backlog.reminderDone({ id: r.id, sourceMessage: "this-message" })).rejects.toThrow(/PRV-1/);

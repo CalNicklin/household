@@ -8,7 +8,7 @@ const day = [
   { id: "m3", said: "Bike!!!", reply: null },
 ];
 
-const tap = (action: ActionKind, toolCalls: { tool: string; input: unknown }[] = []) => ({ tap: true, action, job: { toolCalls } });
+const tap = (action: ActionKind, toolCalls: { tool: string; kind?: string; input: unknown }[] = []) => ({ tap: true, action, job: { toolCalls } });
 
 const long = (id: string) => ({ id, said: "x".repeat(40), reply: "y".repeat(40) });
 
@@ -59,8 +59,8 @@ describe("MOM-10: the house reads all of today's chat before it answers", () => 
     expect(shownInChat(tap(ActionKind.accept))).toBe(true);
     expect(shownInChat(tap(ActionKind.retime))).toBe(true);
     expect(shownInChat(tap(ActionKind.cancel))).toBe(true);
-    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "backlog:b1" } }]))).toBe(true);
-    expect(shownInChat(tap(ActionKind.done, [{ tool: "respond", input: { ref: "reminder:r1" } }]))).toBe(false);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: "card", input: { ref: "backlog:b1" } }]))).toBe(true);
+    expect(shownInChat(tap(ActionKind.done, [{ tool: "tap", kind: "reminder", input: { ref: "reminder:r1" } }]))).toBe(false);
     expect(shownInChat(tap(ActionKind.notToday))).toBe(false);
     expect(shownInChat(tap(ActionKind.snooze))).toBe(false);
   });

@@ -83,11 +83,11 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
     await expect(priya.backlog.setRoutine({ id: run.id, minutes: 60, sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     await expect(priya.backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     await expect(priya.backlog.discardRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
-    const draft = { routines: [{ title: "x", timesPerWeek: 1, minutes: 30, conditions: [], days: [] }], createdVia: Channel.app, sourceMessage: "m" };
-    await expect(h.rt.system("t").backlog.draftRoutines(draft)).rejects.toThrow(/needs a person/);
+    const draft = { routine: { title: "x", timesPerWeek: 1, minutes: 30, conditions: [], days: [] }, createdVia: Channel.app, sourceMessage: "m", index: 0 };
+    await expect(h.rt.system("t").backlog.draftRoutine(draft)).rejects.toThrow(/needs a person/);
     await expect(h.rt.system("t").backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/needs a person/);
     const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "another-message" });
-    await expect(job.backlog.draftRoutines(draft)).rejects.toThrow(/PRV-1/);
+    await expect(job.backlog.draftRoutine(draft)).rejects.toThrow(/PRV-1/);
     await expect(job.backlog.saveRoutines({ ids: [run.id], sourceMessage: "m" })).rejects.toThrow(/PRV-1/);
     expect((await waiting("tom")).map((r) => r.status)).toEqual([RoutineStatus.draft]);
     await said("no");
@@ -106,9 +106,7 @@ describe("RTN-1: say what you want to do regularly, hear what the house understo
 
   test("[RTN-1] the message that asked for a routine can't also save, change or drop it: it is read back first", async () => {
     const job = h.rt.as({ kind: ActorKind.agent, job: "j", onBehalfOf: "tom", message: "same-turn" });
-    const draft = { routines: [{ title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [], days: [] }], createdVia: Channel.app, sourceMessage: "same-turn" };
-    const [guitar] = await job.backlog.draftRoutines(draft);
-    if (guitar === undefined) throw new Error("no draft");
+    const guitar = await job.backlog.draftRoutine({ routine: { title: "Guitar", timesPerWeek: 3, minutes: 30, conditions: [], days: [] }, createdVia: Channel.app, sourceMessage: "same-turn", index: 0 });
     await expect(job.backlog.saveRoutines({ ids: [guitar.id], sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
     await expect(job.backlog.setRoutine({ id: guitar.id, minutes: 60, sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);
     await expect(job.backlog.discardRoutines({ ids: [guitar.id], sourceMessage: "same-turn" })).rejects.toThrow(/RTN-1/);

@@ -1,9 +1,8 @@
-import { type Block, BlockType, Channel, ModeKind, TimerKind } from "@household/contracts";
+import { type Block, BlockType, Channel, HandlerKind, ModeKind, TimerKind } from "@household/contracts";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { jobScope } from "../agent/scope.ts";
-import { houseTools } from "../agent/tools.ts";
 import { acceptTimer } from "../coordinator/accept.ts";
 import { testHousehold, type TestHousehold } from "../testing/household.ts";
+import { agentTools } from "../testing/tools.ts";
 import { atLocal } from "../time.ts";
 import { screenView } from "../views/screen.ts";
 import { weekView } from "../views/week.ts";
@@ -85,10 +84,10 @@ describe("HOU-156: a mode set ahead for a later day", () => {
   test("[PRO-2] a day it can't read sets nothing and asks which day", async () => {
     h.ports.clock.set(atLocal("2026-11-09", 8, 0, TZ), true);
     const before = await h.rt.system("t").household.modesBetween({ from: atLocal("2026-11-09", 0, 0, TZ).toISOString(), to: atLocal("2026-11-30", 0, 0, TZ).toISOString() });
-    const execute = houseTools(jobScope(h.rt, "t-job", "t-msg", "priya", Channel.app)).set_mode.execute;
-    if (execute === undefined) throw new Error("set_mode has no execute");
-    const out = await execute({ mode: ModeKind.away, from: "sometime soon" }, {});
-    expect(JSON.stringify(out)).toContain("Which day");
+    const { call } = await agentTools(h.rt, "priya");
+    // A last day before the first, as a model could misread it.
+    const out = await call("schedule", { kind: HandlerKind.dayStatus, when: { on: "2026-11-14", until: "2026-11-12" }, attrs: { status: ModeKind.away } });
+    expect(out).toMatchObject({ done: [], say: "Which day do you mean? Say a day, like Saturday or 7 November." });
     expect(await h.rt.system("t").household.modesBetween({ from: atLocal("2026-11-09", 0, 0, TZ).toISOString(), to: atLocal("2026-11-30", 0, 0, TZ).toISOString() })).toEqual(before);
   });
 

@@ -22,7 +22,7 @@ describe("message → coordinator → job → agent → tools", () => {
     expect(elapsed).toBeLessThan(Limits.captureBudgetMs.value);
     const job = await h.rt.system("test").jobs.job({ id: accepted.jobId });
     expect(job?.status).toBe("succeeded");
-    expect(job?.toolCalls.map((c) => c.tool)).toEqual(["capture"]);
+    expect(job?.toolCalls.map((c) => [c.tool, c.kind])).toEqual([["add", "backlog"]]);
   });
 
   test("[CH-4] a message delivered twice creates one job, not two", async () => {

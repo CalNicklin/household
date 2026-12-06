@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { cronProblem, zWhen } from "./tools.ts";
+import { cronProblem, zWhen } from "@household/contracts";
 
 describe("GT-2: one typed time for every tool", () => {
   test.each([
